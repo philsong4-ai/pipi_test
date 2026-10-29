@@ -7281,7 +7281,7 @@ def generate_standby_report_v2():
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<title>Standby 5档评测报告 - {task.get('task_id','')}</title>
+<title>小爱评测标准报告 - {task.get('task_id','')}</title>
 <style>
 body {{ font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; background:#f5f5f7; margin:0; padding:20px; color:#1d1d1f; }}
 .container {{ max-width: 1100px; margin: 0 auto; background: white; padding: 40px; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); }}
@@ -7308,7 +7308,7 @@ td {{ padding: 8px 10px; border-bottom: 1px solid #e8e8ed; }}
 </head>
 <body>
 <div class="container">
-    <h1>Standby 5档评测报告 <span class="badge-standby">5档</span></h1>
+    <h1>小爱评测标准报告 <span class="badge-standby">小爱</span></h1>
     <div class="meta">任务ID: {task.get('task_id','')} · 任务名称: {task.get('name','')} · 接口: {target_api_label} · 创建时间: {task_created} · 报告生成: {report_time}</div>
 
     <h2>核心达标指标</h2>
@@ -7637,7 +7637,7 @@ def generate_standby_report_summary():
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<title>Standby 5档汇总评测报告 - 最近 {total} 条</title>
+<title>小爱评测标准汇总报告 - 最近 {total} 条</title>
 <style>
 body {{ font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; background:#f5f5f7; margin:0; padding:20px; color:#1d1d1f; }}
 .container {{ max-width: 1100px; margin: 0 auto; background: white; padding: 40px; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); }}
@@ -7664,7 +7664,7 @@ td {{ padding: 8px 10px; border-bottom: 1px solid #e8e8ed; }}
 </head>
 <body>
 <div class="container">
-    <h1>Standby 5档汇总评测报告 <span class="badge-standby">5档</span></h1>
+    <h1>小爱评测标准汇总报告 <span class="badge-standby">小爱</span></h1>
     <div class="meta">统计范围: 最近 {total} 条已评分用例（limit={limit}） · 接口: {target_api_label} · 覆盖 {len(task_ids_seen)} 个测试任务 · 动态 {sum(1 for r in results if r.get('source_table')!='fixed')} 条 + 固定 {sum(1 for r in results if r.get('source_table')=='fixed')} 条 · 执行时间: {_fmt_dt(first_exec)} ~ {_fmt_dt(last_exec)} · 报告生成: {report_time}</div>
 
     <h2>核心达标指标</h2>
@@ -7811,7 +7811,7 @@ def export_standby_report_excel():
     thin = Border(left=Side(style='thin'), right=Side(style='thin'),
                   top=Side(style='thin'), bottom=Side(style='thin'))
 
-    ws["A1"] = "Standby 5档评测报告"
+    ws["A1"] = "小爱评测标准报告"
     ws["A1"].font = Font(bold=True, size=16)
     ws.merge_cells("A1:D1")
 
@@ -8110,7 +8110,7 @@ def export_standby_report_summary_excel():
     thin = Border(left=Side(style='thin'), right=Side(style='thin'),
                   top=Side(style='thin'), bottom=Side(style='thin'))
 
-    ws["A1"] = "Standby 5档汇总评测报告"
+    ws["A1"] = "小爱评测标准汇总报告"
     ws["A1"].font = Font(bold=True, size=16)
     ws.merge_cells("A1:D1")
 
