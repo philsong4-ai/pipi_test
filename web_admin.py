@@ -5917,7 +5917,12 @@ def reevaluate_single_result(result_id):
     """
     重新评测单条测试结果
     用于评测失败/超时的用例
+    query param: eval_mode=chat|standby (默认 chat)
     """
+    eval_mode = request.args.get("eval_mode", "chat")
+    if eval_mode not in ("chat", "standby"):
+        return jsonify({"error": "eval_mode must be chat or standby"}), 400
+
     conn = get_db_connection()
 
     # 获取结果及关联的用例信息（含 persona_id）
@@ -5946,10 +5951,10 @@ def reevaluate_single_result(result_id):
     user_facts = _load_user_facts(conn, persona_id) if persona_id else []
 
     case_code = result["case_id"]
-    print(f"[RE-EVAL] Re-evaluating {case_code} (result_id={result_id})...", flush=True)
+    print(f"[RE-EVAL] Re-evaluating {case_code} (result_id={result_id}, eval_mode={eval_mode})...", flush=True)
 
     try:
-        core_result = _eval_case_core(result, conn, user_facts=user_facts)
+        core_result = _eval_case_core(result, conn, user_facts=user_facts, eval_mode=eval_mode)
         if core_result.get("success"):
             print(f"[RE-EVAL] {case_code} => score={core_result.get('score')}, status={core_result.get('status')}", flush=True)
             conn.close()
