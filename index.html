@@ -4967,7 +4967,7 @@ function loadScheduledTasks() {
         return;
       }
       var html = '<table style="width:100%;border-collapse:collapse;font-size:12px">';
-      html += '<tr style="background:#f5f5f7"><th style="padding:8px;text-align:left">ID</th><th style="padding:8px">类型</th><th style="padding:8px">预约时间</th><th style="padding:8px">配置</th><th style="padding:8px">状态</th><th style="padding:8px">操作</th></tr>';
+      html += '<tr style="background:#f5f5f7"><th style="padding:8px;text-align:left">ID</th><th style="padding:8px">类型</th><th style="padding:8px">目标接口</th><th style="padding:8px">评测方式</th><th style="padding:8px">环境</th><th style="padding:8px">预约时间</th><th style="padding:8px">配置</th><th style="padding:8px">状态</th><th style="padding:8px">操作</th></tr>';
       tasks.forEach(function(t) {
         var typeNames = {'generate':'用例生成','execute':'用例执行','evaluate':'用例评测','full_flow':'完整流程'};
         var statusBadge = {
@@ -4977,6 +4977,10 @@ function loadScheduledTasks() {
           'cancelled': '<span style="color:#86868b">已取消</span>',
           'failed': '<span style="color:#ff3b30">失败</span>'
         }[t.status] || t.status;
+        var cfg = t.config || {};
+        var targetApiName = {'pipi':'皮皮','aivs':'AIVS','eb':'EB'}[cfg.target_api] || cfg.target_api || '-';
+        var evalModeName = {'standby':'Standby 5档','chat':'10分制'}[cfg.eval_mode] || cfg.eval_mode || '-';
+        var aivsEnvName = {'pd':'PD','pv':'PV','production':'PD','preview':'PV'}[cfg.aivs_env] || (cfg.aivs_env ? cfg.aivs_env.toUpperCase() : '-');
         var configSummary = '-';
         if (t.config) {
           var parts = [];
@@ -4988,6 +4992,9 @@ function loadScheduledTasks() {
         html += '<tr style="border-bottom:1px solid #e8e8ed">';
         html += '<td style="padding:8px">' + t.id + '</td>';
         html += '<td style="padding:8px">' + (typeNames[t.task_type] || t.task_type) + '</td>';
+        html += '<td style="padding:8px">' + targetApiName + '</td>';
+        html += '<td style="padding:8px">' + evalModeName + '</td>';
+        html += '<td style="padding:8px">' + aivsEnvName + '</td>';
         html += '<td style="padding:8px">' + (t.scheduled_at || '-') + '</td>';
         html += '<td style="padding:8px;font-size:11px;max-width:200px;overflow:hidden;text-overflow:ellipsis">' + configSummary + '</td>';
         html += '<td style="padding:8px">' + statusBadge + '</td>';
