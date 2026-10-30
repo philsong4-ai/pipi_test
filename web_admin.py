@@ -8900,6 +8900,7 @@ def export_fixed_cases_excel():
     from openpyxl import Workbook
     from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
     from openpyxl.utils import get_column_letter
+    from datetime import datetime
 
     domain = request.args.get("domain", "")
     status = request.args.get("status", "active")
