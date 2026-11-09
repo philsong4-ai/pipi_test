@@ -1305,6 +1305,13 @@ function delPersona(id) {
 
 var CONFIDENCE_OPTIONS = [['explicit', 'explicit (明确)'], ['implicit', 'implicit (隐含)']];
 
+var TOPIC_OPTIONS = [
+  ['commute', '通勤'], ['food', '饮食'], ['work', '工作'], ['family', '家庭'],
+  ['partner', '伴侣'], ['pet', '宠物'], ['housing', '居住'], ['hobby', '爱好'],
+  ['emotion', '情绪'], ['health', '健康'], ['finance', '财务'], ['social', '社交'],
+  ['education', '教育'], ['milestone', '里程碑'], ['preference', '偏好'], ['other', '其他']
+];
+
 var DEFAULT_FACT_OPTIONS = {
   attitude: {keys:['pet_feeling','work','life'], values:[]},
   event: {keys:['type','time','place','person','result'], values:[]},
@@ -1361,6 +1368,13 @@ function buildFactForm(f) {
   h += '<select name="confidence">';
   for (var co = 0; co < CONFIDENCE_OPTIONS.length; co++) {
     h += '<option value="' + CONFIDENCE_OPTIONS[co][0] + '"' + (f && CONFIDENCE_OPTIONS[co][0] === f.confidence ? ' selected' : '') + '>' + CONFIDENCE_OPTIONS[co][1] + '</option>';
+  }
+  h += '</select></div>';
+  h += '<div class="form-group"><label>topic (主题)</label>';
+  h += '<select name="topic">';
+  var curTopic = (f && f.topic) ? f.topic : 'other';
+  for (var ti = 0; ti < TOPIC_OPTIONS.length; ti++) {
+    h += '<option value="' + TOPIC_OPTIONS[ti][0] + '"' + (TOPIC_OPTIONS[ti][0] === curTopic ? ' selected' : '') + '>' + TOPIC_OPTIONS[ti][1] + '</option>';
   }
   h += '</select></div>';
   h += '<div class="form-group"><label>related_fact_ids (关联事实ID)</label>';

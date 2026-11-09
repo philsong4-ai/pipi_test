@@ -923,6 +923,17 @@ def _ensure_tables():
                 except Exception as e:
                     print(f"[STARTUP] Could not add {_col} to personas: {e}", flush=True)
 
+        # user_facts.topic 列(语义聚类标签,LLM 提取时生成,prompt 按 topic 聚合输出)
+        try:
+            execute_query(conn, "SELECT topic FROM user_facts LIMIT 1", fetch_one=True)
+        except:
+            try:
+                execute_query(conn, "ALTER TABLE user_facts ADD COLUMN topic VARCHAR(50) DEFAULT ''")
+                conn.commit()
+                print("[STARTUP] Added topic column to user_facts", flush=True)
+            except Exception as e:
+                print(f"[STARTUP] Could not add topic to user_facts: {e}", flush=True)
+
         conn.close()
         _initialized = True
         print(f"[DB] Using {'MySQL' if USE_MYSQL else 'SQLite'}", flush=True)
@@ -1769,11 +1780,11 @@ def update_fact(fid):
     conn = get_db_connection()
     uid = _current_uid()
     execute_query(conn,
-        "UPDATE user_facts SET category=?, fact_key=?, fact_value=?, confidence=?, occurred_at=?, emotion_tag=?, related_fact_ids=?, source_case=?, source_session=?, source_text=? WHERE id=? AND user_id=?",
+        "UPDATE user_facts SET category=?, fact_key=?, fact_value=?, confidence=?, occurred_at=?, emotion_tag=?, related_fact_ids=?, source_case=?, source_session=?, source_text=?, topic=? WHERE id=? AND user_id=?",
         (data.get("category",""), data.get("fact_key",""), data.get("fact_value",""),
          data.get("confidence","explicit"), data.get("occurred_at",""), data.get("emotion_tag",""),
          data.get("related_fact_ids",""), data.get("source_case",""), data.get("source_session",""),
-         data.get("source_text",""), fid, uid))
+         data.get("source_text",""), (data.get("topic") or "").strip().lower(), fid, uid))
     conn.commit()
     conn.close()
     return jsonify({"ok": True})
@@ -3296,6 +3307,8 @@ def _create_fact(data, user_id=None):
 
     # 获取 entity_name（用于多实体区分）
     entity_name = data.get("entity_name", "")
+    # topic: 语义聚类标签(由 fact_extraction LLM 生成,或前端手动选择)
+    topic = (data.get("topic") or "").strip().lower()
 
     # ══════════════════════════════════════════════════════════════
     # 混合去重策略：
@@ -3338,8 +3351,8 @@ def _create_fact(data, user_id=None):
         # 不同天的记录保留，新增当天记录
 
     execute_query(conn,
-        "INSERT INTO user_facts (persona_id, category, fact_key, entity_name, fact_value, fact_type, confidence, occurred_at, emotion_tag, related_fact_ids, source_case, source_session, source_text, memory_level, weight, user_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1.0,?)",
-        (persona_id, category, fact_key, entity_name, fact_value, fact_type, confidence, occurred_at, emotion_tag, related_fact_ids, source_case, source_session, source_text, memory_level, user_id))
+        "INSERT INTO user_facts (persona_id, category, fact_key, entity_name, fact_value, fact_type, confidence, occurred_at, emotion_tag, related_fact_ids, source_case, source_session, source_text, memory_level, weight, user_id, topic) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1.0,?,?)",
+        (persona_id, category, fact_key, entity_name, fact_value, fact_type, confidence, occurred_at, emotion_tag, related_fact_ids, source_case, source_session, source_text, memory_level, user_id, topic))
     entity_tag = f"[{entity_name}]" if entity_name else ""
     print(f"[FACT INSERT] {category}.{fact_key}{entity_tag}({fact_type}) = {fact_value[:50]}")
 
@@ -5619,7 +5632,7 @@ def _load_user_facts(conn, persona_id, user_id=None):
     if user_id is None:
         user_id = _current_uid()
     facts = execute_query(conn,
-        "SELECT id, category, fact_key, entity_name, fact_value FROM user_facts "
+        "SELECT id, category, fact_key, entity_name, fact_value, topic FROM user_facts "
         "WHERE persona_id = %s AND is_active = 1 AND user_id = %s",
         (persona_id, user_id), fetch_all=True)
     return [row_to_dict(f) for f in facts] if facts else []

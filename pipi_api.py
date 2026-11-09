@@ -1744,29 +1744,48 @@ def build_system_prompt(persona_data: Optional[Dict] = None, device_id: str = ""
 # category_names 同步迁移到 fact_taxonomy.category_names
 
 def _format_facts_grouped(user_facts: List[Dict], target_api: str = "pipi") -> str:
-    """按 category 分组格式化用户事实，优化 LLM 阅读效率。
-    category_names 从 profile.fact_taxonomy 读取。
+    """按 topic 聚合格式化用户事实，让判官快速定位同主题事实。
+    topic 为空时回退到 category 兜底(存量数据未回填 topic 时)。
+    topic_names / category_names 从 profile.fact_taxonomy 读取。
     """
     if not user_facts:
         return "暂无已知信息"
 
     from interface_profiles import load_profile
-    category_names = load_profile(target_api)["fact_taxonomy"]["category_names"]
+    profile = load_profile(target_api)
+    taxonomy = profile.get("fact_taxonomy", {})
+    topic_names = taxonomy.get("topic_names", {})
+    category_names = taxonomy.get("category_names", {})
 
     grouped = {}
     for f in user_facts:
-        cat = f.get("category", "other")
-        if cat not in grouped:
-            grouped[cat] = []
-        grouped[cat].append(f)
+        topic = (f.get("topic") or "").strip().lower()
+        if not topic:
+            # topic 为空(存量未回填) → 回退到 category
+            topic = (f.get("category") or "other").strip().lower()
+        grouped.setdefault(topic, []).append(f)
+
+    # 按 topic 出现顺序输出(常用 topic 排前,降注意力损耗)
+    topic_order = ["commute", "food", "work", "family", "partner", "pet", "housing",
+                   "hobby", "emotion", "health", "finance", "social", "education",
+                   "milestone", "preference", "other"]
+    sorted_topics = sorted(grouped.keys(),
+                           key=lambda t: topic_order.index(t) if t in topic_order else 99)
 
     lines = []
-    for cat in sorted(grouped.keys()):
-        cat_name = category_names.get(cat, cat)
-        lines.append(f"\n【{cat_name}】{cat}")
-        for f in grouped[cat]:
+    for topic in sorted_topics:
+        # topic 在 topic_names 里 → 用中文名;否则可能是个 category 名,从 category_names 找
+        if topic in topic_names:
+            header = topic_names[topic]
+        elif topic in category_names:
+            header = category_names[topic]
+        else:
+            header = topic
+        lines.append(f"\n【{header}】{topic}")
+        for f in grouped[topic]:
             entity = f.get("entity_name", "")
             en_tag = f"[{entity}]" if entity else ""
+            cat = f.get("category", "")
             lines.append(f"  - {cat}.{f.get('fact_key','')}{en_tag}: {f.get('fact_value','')}")
 
     return "\n".join(lines).lstrip("\n")
@@ -1843,7 +1862,7 @@ def extract_facts_from_message(user_message: str, persona_data: Optional[Dict], 
     """
     调用 LLM 从用户消息中提取事实。
 
-    返回格式: [{"category", "fact_key", "fact_value", "occurred_at", "emotion_tag", "related_to"}]
+    返回格式: [{"category", "fact_key", "entity_name", "fact_value", "topic", "occurred_at", "emotion_tag", "related_to"}]
     """
     from interface_profiles import load_profile
     profile = load_profile(target_api)
@@ -1922,6 +1941,7 @@ def extract_facts_from_message(user_message: str, persona_data: Optional[Dict], 
             if isinstance(facts, list):
                 validated = []
                 rejected = []
+                valid_topics = set(profile.get("fact_taxonomy", {}).get("valid_topics", []))
                 for f in facts:
                     cat = f.get("category", "")
                     key = f.get("fact_key", "")
@@ -1933,11 +1953,15 @@ def extract_facts_from_message(user_message: str, persona_data: Optional[Dict], 
                     if valid_keys is None or key not in valid_keys:
                         rejected.append(("invalid_key", f))
                         continue
+                    topic = (f.get("topic") or "").strip().lower()
+                    if not topic or topic not in valid_topics:
+                        topic = "other"
                     validated.append({
                         "category": cat,
                         "fact_key": key,
                         "entity_name": f.get("entity_name", ""),
                         "fact_value": val,
+                        "topic": topic,
                         "occurred_at": f.get("occurred_at", ""),
                         "emotion_tag": f.get("emotion_tag", ""),
                         "related_to": f.get("related_to", []),
