@@ -17,6 +17,7 @@ import json
 import re
 import time
 import pymysql
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -133,12 +134,37 @@ def update_topics(conn, id_to_topic):
     cur.close()
 
 
+def process_persona(pid, facts):
+    """处理一个 persona 的全部 facts。返回成功条数。"""
+    done = 0
+    conn = get_conn()
+    try:
+        for i in range(0, len(facts), 50):
+            batch = facts[i:i+50]
+            id_to_topic = classify_batch(batch)
+            miss = len(batch) - len(id_to_topic)
+            if miss:
+                # 漏的兜底 other
+                for f in batch:
+                    if f["id"] not in id_to_topic:
+                        id_to_topic[f["id"]] = "other"
+            update_topics(conn, id_to_topic)
+            done += len(batch)
+            if done % 200 == 0 or done == len(facts):
+                print(f"[BACKFILL] persona={pid} progress: {done}/{len(facts)}", flush=True)
+            time.sleep(0.3)
+    finally:
+        conn.close()
+    return done
+
+
 def main():
     if not os.environ.get("EXTRACT_LLM_KEY"):
         print("ERROR: EXTRACT_LLM_KEY 未配置,请先 source .env")
         sys.exit(1)
     conn = get_conn()
     grouped = fetch_facts_to_backfill(conn)
+    conn.close()
     total_personas = len(grouped)
     total_facts = sum(len(v) for v in grouped.values())
     print(f"[BACKFILL] {total_personas} personas, {total_facts} facts to backfill")
@@ -146,26 +172,20 @@ def main():
         print("[BACKFILL] nothing to do")
         return
 
-    done = 0
-    for pid, facts in grouped.items():
-        print(f"\n[BACKFILL] persona={pid}, {len(facts)} facts")
-        # 分批,每批最多 50 条(LLM 上下文友好)
-        for i in range(0, len(facts), 50):
-            batch = facts[i:i+50]
-            id_to_topic = classify_batch(batch)
-            miss = len(batch) - len(id_to_topic)
-            if miss:
-                print(f"  batch {i//50+1}: classified {len(id_to_topic)}/{len(batch)} (miss {miss} → other)")
-                # 漏的标 other
-                for f in batch:
-                    if f["id"] not in id_to_topic:
-                        id_to_topic[f["id"]] = "other"
-            update_topics(conn, id_to_topic)
-            done += len(batch)
-            print(f"  batch {i//50+1} done, total progress: {done}/{total_facts}")
-            time.sleep(0.5)
+    # 并行 8 个 persona 同时跑(LLM proxy 应能承受)
+    overall_done = 0
+    with ThreadPoolExecutor(max_workers=8, thread_name_prefix="backfill") as ex:
+        futures = {ex.submit(process_persona, pid, facts): pid for pid, facts in grouped.items()}
+        for fut in as_completed(futures):
+            pid = futures[fut]
+            try:
+                done = fut.result()
+                overall_done += done
+                print(f"[BACKFILL] persona={pid} finished, done={done}, overall={overall_done}/{total_facts}", flush=True)
+            except Exception as e:
+                print(f"[BACKFILL ERROR] persona={pid}: {e}", flush=True)
 
-    print(f"\n[BACKFILL] finished, {done} facts updated")
+    print(f"\n[BACKFILL] finished, {overall_done} facts updated")
 
 
 if __name__ == "__main__":
