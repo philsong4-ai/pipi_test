@@ -16,7 +16,7 @@ import sys
 import json
 import re
 import time
-import MySQLdb
+import pymysql
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -53,12 +53,13 @@ topic 枚举: {TOPIC_ENUM_STR}
 
 
 def get_conn():
-    return MySQLdb.connect(
+    return pymysql.connect(
         host=os.environ.get("MYSQL_HOST", "127.0.0.1"),
         user=os.environ.get("MYSQL_USER", "pipi"),
         passwd=os.environ.get("MYSQL_PASSWORD", "pipi2024!"),
         db=os.environ.get("MYSQL_DB", "pipi_test"),
         charset="utf8mb4",
+        cursorclass=pymysql.cursors.DictCursor,
     )
 
 
@@ -73,10 +74,11 @@ def fetch_facts_to_backfill(conn):
     rows = cur.fetchall()
     cur.close()
     grouped = {}
-    for fid, pid, cat, fkey, ename, fval in rows:
+    for r in rows:
+        pid = r["persona_id"]
         grouped.setdefault(pid, []).append({
-            "id": fid, "category": cat, "fact_key": fkey,
-            "entity_name": ename or "", "fact_value": fval,
+            "id": r["id"], "category": r["category"], "fact_key": r["fact_key"],
+            "entity_name": r["entity_name"] or "", "fact_value": r["fact_value"],
         })
     return grouped
 
