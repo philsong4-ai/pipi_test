@@ -945,7 +945,13 @@ SESSION_SECRET = os.environ.get("SESSION_SECRET", "pipi-test-default-session-sec
 CLI_TOKEN = os.environ.get("CLI_TOKEN", "")  # CLI 脚本 bypass token；为空则禁用 CLI 旁路
 
 # 允许未登录访问的路径前缀（白名单）
-_PUBLIC_API_PREFIXES = ("/api/auth/",)
+_PUBLIC_API_PREFIXES = (
+    "/api/auth/",
+    "/api/standby_report_v2",
+    "/api/standby_report_summary",
+    "/api/standby_report_excel",
+    "/api/standby_report_summary_excel",
+)
 
 
 def _sign_session(payload):
