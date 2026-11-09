@@ -22,7 +22,7 @@ if [ -z "$DID" ]; then
     echo "错误: 必须指定 DID 参数（第 4 个位置参数）" >&2
     exit 1
 fi
-TOKEN_URL="https://<AIVS_DOMAIN>/v1/chat/config/token/$DID"
+TOKEN_URL="https://se-chat.hexa.team/v1/chat/config/token/$DID"
 TMP_OUT=$(mktemp)
 
 echo "=== 拉取 token 配置 ===" >&2
