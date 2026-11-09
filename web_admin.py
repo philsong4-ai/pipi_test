@@ -1515,6 +1515,28 @@ def get_chat_history(pid):
     return jsonify(messages)
 
 
+@app.route("/api/chat_history/<pid>/search", methods=["GET"])
+def search_chat_history(pid):
+    """按关键词搜索聊天记录（不限 LIMIT 100 截断）。"""
+    kw = (request.args.get("q") or "").strip()
+    if not kw:
+        return jsonify([])
+    conn = get_db_connection()
+    uid = _current_uid()
+    prow = execute_query(conn, "SELECT id FROM personas WHERE id = ? AND user_id = ?", (pid, uid), fetch_one=True)
+    if not prow:
+        conn.close()
+        return jsonify({"error": "persona not found"}), 404
+    like = "%" + kw + "%"
+    rows = execute_query(conn,
+        "SELECT id, role, user_name as user, text, created_at FROM chat_messages "
+        "WHERE persona_id = ? AND user_id = ? AND text LIKE ? ORDER BY id ASC LIMIT 200",
+        (pid, uid, like), fetch_all=True)
+    messages = [row_to_dict(r) for r in rows]
+    conn.close()
+    return jsonify(messages)
+
+
 @app.route("/api/chat_history/<pid>", methods=["DELETE"])
 def delete_chat_history(pid):
     conn = get_db_connection()
