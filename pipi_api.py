@@ -104,7 +104,7 @@ AIVS_JAVA_HOME = os.environ.get("AIVS_JAVA_HOME", "/usr/lib/jvm/jre-11")
 AIVS_DEFAULT_ENV = os.environ.get("AIVS_ENV", "production")
 # 固定 DID：调用 token 接口时走 /v1/chat/config/token/{DID} 指定路径，而非默认接口
 # 避免默认接口返回的 deviceId 与预期不一致
-AIVS_FIXED_DID = os.environ.get("AIVS_FIXED_DID", "998149091")
+AIVS_FIXED_DID = os.environ.get("AIVS_FIXED_DID", "998148987")
 
 # 线程级 AIVS 环境上下文：scheduled task 执行前 set，worker 线程独立不互相干扰
 import threading as _threading
