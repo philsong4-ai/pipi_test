@@ -1021,6 +1021,10 @@ def before_request():
     # 未登录拦截
     user = _require_login()
     if not user:
+        # 浏览器直接打开链接(报告类 GET 接口) → 302 跳 SSO 登录页
+        # fetch/XHR 不带 text/html → 返回 JSON 401 让前端处理
+        if request.method == "GET" and "text/html" in (request.headers.get("Accept") or ""):
+            return redirect("/api/auth/login", code=302)
         return jsonify({"error": "unauthorized", "login_url": "/api/auth/login"}), 401
     g.user = user
 
