@@ -12649,6 +12649,7 @@ def _stress_update(task_id, status="running", progress=None, result=None, error_
 @app.route("/api/stress_tasks", methods=["POST"])
 def create_stress_task():
     """创建压测任务。body: {queries, keywords, n, env, device_id}"""
+    import time as _time
     data = request.get_json() or {}
     queries_raw = data.get("queries", "")
     if isinstance(queries_raw, str):
@@ -12666,7 +12667,7 @@ def create_stress_task():
     if not queries:
         return jsonify({"error": "queries 不能为空"}), 400
 
-    task_id = f"stress_{int(time.time()*1000)}"
+    task_id = f"stress_{int(_time.time()*1000)}"
     uid = _current_uid()
     conn = get_db_connection()
     execute_query(conn,
