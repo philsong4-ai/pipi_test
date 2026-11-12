@@ -12511,10 +12511,9 @@ def _stress_worker(task_id, user_id):
         row = row_to_dict(row)
         config = json.loads(row.get("config_json") or "{}")
         queries = config.get("queries", [])
-        keywords = [k.strip() for k in config.get("keywords", []) if k.strip()]
         n = int(config.get("n", 1))
         env = config.get("env", "preview")
-        device_id = config.get("device_id", "998148987")
+        device_id = config.get("device_id", "998149091")
 
         if not queries or n <= 0:
             _stress_update(task_id, status="failed", error_message="queries 为空或 n<=0")
@@ -12552,8 +12551,6 @@ def _stress_worker(task_id, user_id):
                 elapsed_ms = int((_t.time() - t0) * 1000)
                 reply = result.get("full_text", "") or ""
                 err = result.get("error") or ""
-                hit_keywords = [kw for kw in keywords if kw in reply] if keywords else []
-                hit = bool(hit_keywords) if keywords else False
                 ok = not err
                 replies.append({
                     "idx": done,
@@ -12563,8 +12560,6 @@ def _stress_worker(task_id, user_id):
                     "ok": ok,
                     "reply": reply,
                     "reply_len": len(reply),
-                    "hit": hit,
-                    "hit_keywords": hit_keywords,
                     "elapsed_ms": elapsed_ms,
                     "response_time_ms": result.get("response_time_ms", -1),
                     "ttfb_ms": result.get("ttfb_ms", -1),
@@ -12578,48 +12573,23 @@ def _stress_worker(task_id, user_id):
         # 统计
         success = sum(1 for r in replies if r["ok"])
         failed = total - success
-        hit_count = sum(1 for r in replies if r["hit"])
         elapsed_list = sorted([r["elapsed_ms"] for r in replies])
         avg_ms = sum(elapsed_list) / total if total else 0
         p50_ms = elapsed_list[total // 2] if total else 0
         p99_ms = elapsed_list[min(total - 1, int(total * 0.99))] if total else 0
 
-        # 按 query 分组统计
-        per_query = []
-        for q_idx, query in enumerate(queries):
-            group = [r for r in replies if r["q_idx"] == q_idx]
-            g_total = len(group)
-            g_hit = sum(1 for r in group if r["hit"])
-            g_ok = sum(1 for r in group if r["ok"])
-            g_elapsed = sorted([r["elapsed_ms"] for r in group])
-            per_query.append({
-                "query": query,
-                "total": g_total,
-                "success": g_ok,
-                "failed": g_total - g_ok,
-                "hit_count": g_hit,
-                "hit_rate": f"{g_hit}/{g_total} = {g_hit/g_total*100:.1f}%" if g_total else "0",
-                "avg_ms": int(sum(g_elapsed) / g_total) if g_total else 0,
-                "p50_ms": g_elapsed[g_total // 2] if g_total else 0,
-                "p99_ms": g_elapsed[min(g_total - 1, int(g_total * 0.99))] if g_total else 0,
-            })
-
         summary = {
             "total": total,
             "success": success,
             "failed": failed,
-            "hit_count": hit_count,
-            "hit_rate": f"{hit_count}/{total} = {hit_count/total*100:.1f}%" if total else "0",
             "avg_ms": int(avg_ms),
             "p50_ms": p50_ms,
             "p99_ms": p99_ms,
             "env": env,
             "device_id": device_id,
-            "keywords": keywords,
-            "per_query": per_query,
         }
         _stress_update(task_id, status="completed", result={"replies": replies, "summary": summary})
-        print(f"[STRESS] task={task_id} done, hit_rate={summary['hit_rate']}", flush=True)
+        print(f"[STRESS] task={task_id} done, success={success}/{total}", flush=True)
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -12656,14 +12626,9 @@ def create_stress_task():
         queries = [q.strip() for q in queries_raw.splitlines() if q.strip()]
     else:
         queries = [str(q).strip() for q in queries_raw if str(q).strip()]
-    keywords_raw = data.get("keywords", "")
-    if isinstance(keywords_raw, str):
-        keywords = [k.strip() for k in keywords_raw.split(",") if k.strip()]
-    else:
-        keywords = [str(k).strip() for k in keywords_raw if str(k).strip()]
     n = max(1, min(1000, int(data.get("n", 100))))
     env = data.get("env", "preview")
-    device_id = data.get("device_id", "998148987")
+    device_id = data.get("device_id", "998149091")
     if not queries:
         return jsonify({"error": "queries 不能为空"}), 400
 
@@ -12673,7 +12638,7 @@ def create_stress_task():
     execute_query(conn,
         "INSERT INTO async_tasks (id, task_type, status, persona_id, config_json, progress_json, result_json, user_id) "
         "VALUES (%s, 'stress', 'running', '', %s, %s, '', %s)",
-        (task_id, json.dumps({"queries": queries, "keywords": keywords, "n": n,
+        (task_id, json.dumps({"queries": queries, "n": n,
                               "env": env, "device_id": device_id}, ensure_ascii=False),
          json.dumps({"total": n * len(queries), "done": 0, "current": "starting"}, ensure_ascii=False),
          uid))
@@ -12682,6 +12647,54 @@ def create_stress_task():
 
     threading.Thread(target=_stress_worker, args=(task_id, uid), daemon=True).start()
     return jsonify({"id": task_id, "total": n * len(queries)})
+
+
+@app.route("/api/stress_tasks", methods=["GET"])
+def list_stress_tasks():
+    """返回最近 N 条压测任务(按创建时间倒序)。"""
+    uid = _current_uid()
+    limit = min(int(request.args.get("limit", 30)), 100)
+    conn = get_db_connection()
+    rows = execute_query(conn,
+        "SELECT id, status, config_json, progress_json, created_at, updated_at "
+        "FROM async_tasks WHERE task_type = 'stress' AND user_id = %s "
+        "ORDER BY created_at DESC LIMIT %s",
+        (uid, limit), fetch_all=True) if USE_MYSQL else execute_query(conn,
+        "SELECT id, status, config_json, progress_json, created_at, updated_at "
+        "FROM async_tasks WHERE task_type = 'stress' AND user_id = ? "
+        "ORDER BY created_at DESC LIMIT ?",
+        (uid, limit), fetch_all=True)
+    conn.close()
+    tasks = []
+    for r in rows:
+        r = row_to_dict(r)
+        config = json.loads(r.get("config_json") or "{}")
+        progress = json.loads(r.get("progress_json") or "{}")
+        created = r.get("created_at")
+        updated = r.get("updated_at")
+        elapsed_str = "-"
+        try:
+            if created and updated:
+                # MySQL datetime 对象相减得 timedelta
+                delta = updated - created
+                secs = int(delta.total_seconds())
+                if secs >= 60:
+                    elapsed_str = f"{secs // 60}m{secs % 60}s"
+                else:
+                    elapsed_str = f"{secs}s"
+        except Exception:
+            pass
+        tasks.append({
+            "id": r["id"],
+            "status": r.get("status", ""),
+            "progress": progress,
+            "env": config.get("env", ""),
+            "query_count": len(config.get("queries", [])),
+            "n": config.get("n", 0),
+            "created_at": str(created) if created else "",
+            "elapsed_str": elapsed_str,
+        })
+    return jsonify({"tasks": tasks})
 
 
 @app.route("/api/stress_tasks/<task_id>", methods=["GET"])
@@ -12748,7 +12761,7 @@ def export_stress_results(task_id):
     ws = wb.active
     ws.title = "stress_test"
     headers = ["idx", "round_idx", "q_idx", "query", "success", "reply", "reply_len",
-               "hit", "hit_keywords", "elapsed_ms", "response_time_ms", "ttfb_ms", "error"]
+               "elapsed_ms", "response_time_ms", "ttfb_ms", "error"]
     ws.append(headers)
     header_font = Font(bold=True, color="FFFFFF")
     header_fill = PatternFill(start_color="4472C4", end_color="4472C4", fill_type="solid")
@@ -12766,8 +12779,6 @@ def export_stress_results(task_id):
             r_item["idx"], r_item.get("round_idx", ""), r_item["q_idx"], r_item["query"],
             "yes" if r_item["ok"] else "no",
             r_item["reply"], r_item["reply_len"],
-            "yes" if r_item["hit"] else "no",
-            ",".join(r_item.get("hit_keywords", [])),
             r_item["elapsed_ms"], r_item.get("response_time_ms", -1),
             r_item.get("ttfb_ms", -1), r_item.get("error", ""),
         ])
@@ -12775,7 +12786,7 @@ def export_stress_results(task_id):
             ws.cell(row=ws.max_row, column=col_idx).alignment = Alignment(
                 vertical="top", wrap_text=True)
     widths = {"idx": 6, "round_idx": 9, "q_idx": 6, "query": 40, "success": 8, "reply": 80, "reply_len": 10,
-              "hit": 6, "hit_keywords": 24, "elapsed_ms": 12, "response_time_ms": 16,
+              "elapsed_ms": 12, "response_time_ms": 16,
               "ttfb_ms": 12, "error": 40}
     for col_idx, h in enumerate(headers, 1):
         ws.column_dimensions[ws.cell(row=1, column=col_idx).column_letter].width = widths.get(h, 15)
@@ -12789,15 +12800,13 @@ def export_stress_results(task_id):
         c.fill = header_fill
     summary_rows = [
         ["queries", "\n".join(config.get("queries", []))],
-        ["keywords", ",".join(config.get("keywords", []))],
         ["aivs_env", config.get("env", "")],
         ["device_id", config.get("device_id", "")],
-        ["n_per_query", config.get("n", 0)],
+        ["n_rounds", config.get("n", 0)],
+        ["queries_per_round", len(config.get("queries", []))],
         ["total", summary.get("total", 0)],
         ["success", summary.get("success", 0)],
         ["failed", summary.get("failed", 0)],
-        ["hit_count", summary.get("hit_count", 0)],
-        ["hit_rate", summary.get("hit_rate", "")],
         ["avg_ms", summary.get("avg_ms", 0)],
         ["p50_ms", summary.get("p50_ms", 0)],
         ["p99_ms", summary.get("p99_ms", 0)],
@@ -12806,24 +12815,6 @@ def export_stress_results(task_id):
         ws2.append(row_data)
     ws2.column_dimensions["A"].width = 24
     ws2.column_dimensions["B"].width = 60
-
-    # Sheet 3: per_query
-    per_query = summary.get("per_query", [])
-    if per_query:
-        ws3 = wb.create_sheet("per_query")
-        ws3.append(["query", "total", "success", "failed", "hit_count", "hit_rate",
-                    "avg_ms", "p50_ms", "p99_ms"])
-        for col_idx in range(1, 10):
-            c = ws3.cell(row=1, column=col_idx)
-            c.font = header_font
-            c.fill = header_fill
-        for q_stat in per_query:
-            ws3.append([q_stat["query"], q_stat["total"], q_stat["success"],
-                        q_stat["failed"], q_stat["hit_count"], q_stat["hit_rate"],
-                        q_stat["avg_ms"], q_stat["p50_ms"], q_stat["p99_ms"]])
-        ws3.column_dimensions["A"].width = 40
-        for col in "BCDEFGHI":
-            ws3.column_dimensions[col].width = 14
 
     buf = BytesIO()
     wb.save(buf)
