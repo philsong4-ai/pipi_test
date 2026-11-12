@@ -12848,6 +12848,37 @@ def resume_stress_task(task_id):
     return jsonify({"ok": True, "status": "running"})
 
 
+@app.route("/api/stress_tasks/<task_id>/restart", methods=["POST"])
+def restart_stress_task(task_id):
+    """重跑已停止的压测任务:清空 result,progress 归零,从第 1 轮开始。
+    用于 result_json 丢失(replies 全无)的场景。"""
+    uid = _current_uid()
+    conn = get_db_connection()
+    row = execute_query(conn, "SELECT status, config_json FROM async_tasks WHERE id = %s AND user_id = %s",
+                        (task_id, uid), fetch_one=True)
+    conn.close()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    row = row_to_dict(row)
+    cur_status = row.get("status", "")
+    if cur_status not in ("stopped", "failed"):
+        return jsonify({"error": f"任务状态为 {cur_status},仅 stopped/failed 可重跑"}), 400
+    config = json.loads(row.get("config_json") or "{}")
+    queries = config.get("queries", [])
+    n = int(config.get("n", 1))
+    total = n * len(queries) if queries and n > 0 else 0
+    # 重置 progress + 清空 result + 状态 running
+    conn = get_db_connection()
+    execute_query(conn,
+        "UPDATE async_tasks SET status='running', progress_json=%s, result_json='' WHERE id=%s AND user_id=%s",
+        (json.dumps({"total": total, "done": 0, "current": "restarting"}, ensure_ascii=False),
+         task_id, uid))
+    conn.commit()
+    conn.close()
+    threading.Thread(target=_stress_worker, args=(task_id, uid), daemon=True).start()
+    return jsonify({"ok": True, "status": "running", "total": total})
+
+
 @app.route("/api/stress_tasks/<task_id>/results", methods=["GET"])
 def get_stress_results(task_id):
     """返回完整 replies + summary。"""

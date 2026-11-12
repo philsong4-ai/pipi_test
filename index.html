@@ -3513,6 +3513,15 @@ function resumeStressTask(taskId) {
     }).catch(e => alert('请求失败: ' + e));
 }
 
+function restartStressTask(taskId) {
+  if (!confirm('确认重跑任务 #' + taskId + '?\n将清空已有结果,从第 1 轮重新开始。')) return;
+  fetch('/api/stress_tasks/' + taskId + '/restart', {method: 'POST', headers: {'Content-Type': 'application/json'}})
+    .then(r => r.json()).then(d => {
+      if (d.error) { alert(d.error); return; }
+      loadStressTaskList();
+    }).catch(e => alert('请求失败: ' + e));
+}
+
 function deleteStressTask(taskId) {
   if (!confirm('确认删除任务 #' + taskId + '?\n此操作不可撤销。')) return;
   fetch('/api/stress_tasks/' + taskId, {method: 'DELETE'})
@@ -3585,6 +3594,7 @@ function loadStressTaskList(silent) {
         } else if (t.status === 'stopped') {
           html += '<a href="/api/stress_tasks/' + t.id + '/export" style="color:#007aff;text-decoration:none;font-size:12px;margin-right:8px">导出</a>';
           html += '<button class="btn" onclick="resumeStressTask(\'' + t.id + '\')" style="padding:3px 10px;font-size:12px;background:#e8f5e9;border-color:#34c759;color:#34c759;margin-right:4px">继续</button>';
+          html += '<button class="btn" onclick="restartStressTask(\'' + t.id + '\')" style="padding:3px 10px;font-size:12px;background:#e3f2fd;border-color:#007aff;color:#007aff;margin-right:4px">重跑</button>';
           html += '<button class="btn" onclick="deleteStressTask(\'' + t.id + '\')" style="padding:3px 10px;font-size:12px;background:#fdecea;border-color:#ff3b30;color:#ff3b30">删除</button>';
         } else if (t.status === 'completed' || t.status === 'failed') {
           html += '<a href="/api/stress_tasks/' + t.id + '/export" style="color:#007aff;text-decoration:none;font-size:12px;margin-right:8px">导出</a>';
