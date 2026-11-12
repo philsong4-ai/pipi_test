@@ -12560,6 +12560,8 @@ def _stress_worker(task_id, user_id):
                     "ok": ok,
                     "reply": reply,
                     "reply_len": len(reply),
+                    "dialog_id": result.get("dialog_id", "") or "",
+                    "role_id": role_id,
                     "elapsed_ms": elapsed_ms,
                     "response_time_ms": result.get("response_time_ms", -1),
                     "ttfb_ms": result.get("ttfb_ms", -1),
@@ -12760,7 +12762,7 @@ def export_stress_results(task_id):
     # Sheet 1: detail
     ws = wb.active
     ws.title = "stress_test"
-    headers = ["idx", "round_idx", "q_idx", "query", "success", "reply", "reply_len",
+    headers = ["idx", "round_idx", "q_idx", "dialog_id", "role_id", "query", "success", "reply", "reply_len",
                "elapsed_ms", "response_time_ms", "ttfb_ms", "error"]
     ws.append(headers)
     header_font = Font(bold=True, color="FFFFFF")
@@ -12776,7 +12778,9 @@ def export_stress_results(task_id):
     ws.freeze_panes = "A2"
     for r_item in replies:
         ws.append([
-            r_item["idx"], r_item.get("round_idx", ""), r_item["q_idx"], r_item["query"],
+            r_item["idx"], r_item.get("round_idx", ""), r_item["q_idx"],
+            r_item.get("dialog_id", ""), r_item.get("role_id", ""),
+            r_item["query"],
             "yes" if r_item["ok"] else "no",
             r_item["reply"], r_item["reply_len"],
             r_item["elapsed_ms"], r_item.get("response_time_ms", -1),
@@ -12785,7 +12789,8 @@ def export_stress_results(task_id):
         for col_idx in range(1, len(headers) + 1):
             ws.cell(row=ws.max_row, column=col_idx).alignment = Alignment(
                 vertical="top", wrap_text=True)
-    widths = {"idx": 6, "round_idx": 9, "q_idx": 6, "query": 40, "success": 8, "reply": 80, "reply_len": 10,
+    widths = {"idx": 6, "round_idx": 9, "q_idx": 6, "dialog_id": 36, "role_id": 22, "query": 40,
+              "success": 8, "reply": 80, "reply_len": 10,
               "elapsed_ms": 12, "response_time_ms": 16,
               "ttfb_ms": 12, "error": 40}
     for col_idx, h in enumerate(headers, 1):
