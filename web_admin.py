@@ -12530,12 +12530,27 @@ def _stress_worker(task_id, user_id):
         replies = []
         done = 0
 
+        def _is_stopping():
+            """检查任务是否被用户请求停止(状态改成 stopping)。"""
+            try:
+                c = get_db_connection()
+                r = execute_query(c, "SELECT status FROM async_tasks WHERE id = %s",
+                                  (task_id,), fetch_one=True)
+                c.close()
+                return bool(r and row_to_dict(r).get("status") == "stopping")
+            except Exception:
+                return False
+
         # 串行:AIVS demo 单 JVM 不支持并发
         # n 轮,每轮顺序遍历所有 query;每轮开始时 new session + 换新 role_id
         # 同轮内后续 query 不 new session,带前面 query 的历史(完整多轮对话压测)
         for round_idx in range(1, n + 1):
+            if _is_stopping():
+                break
             role_id = f"stress_{task_id}_r{round_idx}"
             for q_idx, query in enumerate(queries):
+                if _is_stopping():
+                    break
                 t0 = _t.time()
                 try:
                     result = pipi_api.call_aivs_stream(
@@ -12590,8 +12605,9 @@ def _stress_worker(task_id, user_id):
             "env": env,
             "device_id": device_id,
         }
-        _stress_update(task_id, status="completed", result={"replies": replies, "summary": summary})
-        print(f"[STRESS] task={task_id} done, success={success}/{total}", flush=True)
+        final_status = "stopped" if _is_stopping() else "completed"
+        _stress_update(task_id, status=final_status, result={"replies": replies, "summary": summary})
+        print(f"[STRESS] task={task_id} {final_status}, success={success}/{total}", flush=True)
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -12718,6 +12734,23 @@ def get_stress_task(task_id):
         r = json.loads(row["result_json"])
         out["summary"] = r.get("summary", {})
     return jsonify(out)
+
+
+@app.route("/api/stress_tasks/<task_id>/stop", methods=["POST"])
+def stop_stress_task(task_id):
+    """请求停止压测任务。worker 在下次循环检查到 stopping 后退出,写 stopped 状态。"""
+    uid = _current_uid()
+    conn = get_db_connection()
+    row = execute_query(conn, "SELECT status FROM async_tasks WHERE id = %s AND user_id = %s",
+                        (task_id, uid), fetch_one=True)
+    conn.close()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    cur_status = row_to_dict(row).get("status", "")
+    if cur_status not in ("running", "pending"):
+        return jsonify({"error": f"任务状态为 {cur_status},无法停止"}), 400
+    _stress_update(task_id, status="stopping")
+    return jsonify({"ok": True, "status": "stopping"})
 
 
 @app.route("/api/stress_tasks/<task_id>/results", methods=["GET"])

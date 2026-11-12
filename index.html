@@ -3475,19 +3475,33 @@ function startStressTask() {
 function _stressProgressHtml(taskId, p, status) {
   var pct = p.total > 0 ? (p.done / p.total * 100) : 0;
   var pctStr = pct.toFixed(1);
-  var barColor = status === 'failed' ? '#ff3b30' : (status === 'completed' ? '#34c759' : '#007aff');
-  var statusText = status === 'running' ? '运行中' : (status === 'completed' ? '已完成' : (status === 'failed' ? '失败' : status));
+  var barColor = status === 'failed' ? '#ff3b30' : (status === 'completed' ? '#34c759' : (status === 'stopping' ? '#ff9500' : (status === 'stopped' ? '#86868b' : '#007aff')));
+  var statusText = status === 'running' ? '运行中' : (status === 'completed' ? '已完成' : (status === 'failed' ? '失败' : (status === 'stopping' ? '停止中...' : (status === 'stopped' ? '已停止' : status))));
   var html = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">';
   html += '<div><span style="color:#86868b;font-size:12px">任务 #' + taskId + '</span> · <span style="font-weight:600;color:' + barColor + '">' + statusText + '</span></div>';
+  html += '<div style="display:flex;align-items:center;gap:10px">';
   html += '<div style="font-size:13px;color:#1d1d1f">' + p.done + '/' + p.total + ' (' + pctStr + '%)</div>';
+  if (status === 'running') {
+    html += '<button class="btn" onclick="stopStressTask(\'' + taskId + '\')" style="padding:3px 10px;font-size:12px;background:#fff3e0;border-color:#ff9500;color:#ff9500">停止</button>';
+  }
+  html += '</div>';
   html += '</div>';
   html += '<div style="height:6px;background:#e5e5ea;border-radius:3px;overflow:hidden">';
   html += '<div style="height:100%;width:' + pctStr + '%;background:' + barColor + ';transition:width 0.3s"></div>';
   html += '</div>';
-  if (p.current && status === 'running') {
+  if (p.current && (status === 'running' || status === 'stopping')) {
     html += '<div style="margin-top:6px;font-size:12px;color:#86868b">' + _esc(p.current) + '</div>';
   }
   return html;
+}
+
+function stopStressTask(taskId) {
+  if (!confirm('确认停止任务 #' + taskId + '?')) return;
+  fetch('/api/stress_tasks/' + taskId + '/stop', {method: 'POST', headers: {'Content-Type': 'application/json'}})
+    .then(r => r.json()).then(d => {
+      if (d.error) { alert(d.error); return; }
+      // 轮询会继续直到 status 变 stopped
+    }).catch(e => alert('请求失败: ' + e));
 }
 
 function pollStressTaskStatus() {
@@ -3533,7 +3547,7 @@ function loadStressTaskList(silent) {
       html += '</tr></thead><tbody>';
       for (var i = 0; i < list.length; i++) {
         var t = list[i];
-        var statusColor = t.status === 'completed' ? '#34c759' : (t.status === 'failed' ? '#ff3b30' : (t.status === 'running' ? '#007aff' : '#86868b'));
+        var statusColor = t.status === 'completed' ? '#34c759' : (t.status === 'failed' ? '#ff3b30' : (t.status === 'running' ? '#007aff' : (t.status === 'stopping' ? '#ff9500' : (t.status === 'stopped' ? '#86868b' : '#86868b'))));
         var p = t.progress || {done: 0, total: 0};
         var pct = p.total > 0 ? (p.done / p.total * 100).toFixed(0) + '%' : '-';
         html += '<tr style="border-top:1px solid #f0f0f0">';
@@ -3547,6 +3561,10 @@ function loadStressTaskList(silent) {
         html += '<td style="text-align:right;padding:8px 12px;color:#86868b;font-size:12px">' + (t.elapsed_str || '-') + '</td>';
         html += '<td style="text-align:center;padding:8px 12px">';
         if (t.status === 'completed') {
+          html += '<a href="/api/stress_tasks/' + t.id + '/export" style="color:#007aff;text-decoration:none;font-size:12px">导出 Excel</a>';
+        } else if (t.status === 'running') {
+          html += '<button class="btn" onclick="stopStressTask(\'' + t.id + '\')" style="padding:3px 10px;font-size:12px;background:#fff3e0;border-color:#ff9500;color:#ff9500">停止</button>';
+        } else if (t.status === 'stopped' || t.status === 'failed') {
           html += '<a href="/api/stress_tasks/' + t.id + '/export" style="color:#007aff;text-decoration:none;font-size:12px">导出 Excel</a>';
         } else {
           html += '<span style="color:#d2d2d7;font-size:12px">—</span>';
