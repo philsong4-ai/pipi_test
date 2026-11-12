@@ -12634,7 +12634,8 @@ def create_stress_task():
     if not queries:
         return jsonify({"error": "queries 不能为空"}), 400
 
-    task_id = f"stress_{int(_time.time()*1000)}"
+    import uuid as _uuid
+    task_id = f"stress_{_uuid.uuid4().hex[:12]}"
     uid = _current_uid()
     conn = get_db_connection()
     execute_query(conn,
