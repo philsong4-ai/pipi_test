@@ -355,6 +355,21 @@ def _ensure_tables():
         except Exception as e:
             print(f"[STARTUP] Could not extend async_tasks.status enum: {e}", flush=True)
 
+        # async_tasks 的 *_json 列从 TEXT 升级为 LONGTEXT (压测 result_json 可达数 MB,TEXT 64KB 不够)
+        try:
+            for col in ("config_json", "progress_json", "result_json"):
+                row = execute_query(conn,
+                    "SELECT DATA_TYPE FROM information_schema.columns WHERE table_schema = DATABASE() "
+                    "AND table_name = 'async_tasks' AND column_name = %s",
+                    (col,), fetch_one=True) if USE_MYSQL else None
+                if USE_MYSQL and row and (row.get("DATA_TYPE") or "").lower() == "text":
+                    execute_query(conn,
+                        f"ALTER TABLE async_tasks MODIFY COLUMN {col} LONGTEXT")
+                    conn.commit()
+                    print(f"[STARTUP] Promoted async_tasks.{col} to LONGTEXT", flush=True)
+        except Exception as e:
+            print(f"[STARTUP] Could not promote async_tasks json columns to LONGTEXT: {e}", flush=True)
+
         # test_results 加 needs_review 列（judge 分歧超阈值时标记，前端列表 badge 提示）
         try:
             execute_query(conn, "SELECT needs_review FROM test_results LIMIT 1", fetch_one=True)
