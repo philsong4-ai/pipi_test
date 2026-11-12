@@ -412,39 +412,49 @@ body{background:#f5f5f7;color:#1d1d1f}
 </div>
 <!-- 固定 query 压测页面 -->
 <div id="panel-stress" class="panel">
-  <h3>固定 query 压测</h3>
-  <p style="color:#888;font-size:13px">对一组 query 重复调 AIVS,统计回复中关键词命中率。每次 new session,串行执行。</p>
-  <div class="form-row" style="margin-bottom:10px">
-    <label style="display:block;font-weight:bold;margin-bottom:4px">queries (一行一条)</label>
-    <textarea id="stress-queries" rows="4" style="width:100%;max-width:600px" placeholder="设置一分钟后的闹钟&#10;定一个一分钟后响的闹钟"></textarea>
-  </div>
-  <div class="form-row" style="margin-bottom:10px">
-    <label style="display:block;font-weight:bold;margin-bottom:4px">期望关键词 (逗号分隔, 命中任一算符合期望)</label>
-    <input id="stress-keywords" style="width:100%;max-width:600px" placeholder="不能,不会,无法,不支持,帮不了,做不到,没办法" value="不能,不会,无法,不支持,帮不了,做不到,没办法">
-  </div>
-  <div class="form-row" style="margin-bottom:10px;display:flex;gap:12px;flex-wrap:wrap;align-items:center">
-    <div>
-      <label style="font-weight:bold;margin-right:6px">每条 query 跑几次</label>
-      <input id="stress-n" type="number" value="10" min="1" max="1000" style="width:80px">
+  <div class="card">
+    <h3 style="font-size:16px;margin-bottom:8px">固定 query 压测</h3>
+    <p style="color:#86868b;font-size:13px;margin:0 0 16px 0">对一组 query 重复调 AIVS,统计回复中期望关键词命中率。每次 new session,串行执行(约 6s/次)。</p>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
+      <div class="form-group" style="margin-bottom:0">
+        <label style="font-size:13px;color:#1d1d1f;margin-bottom:6px;display:block">queries <span style="color:#86868b;font-weight:normal">(一行一条)</span></label>
+        <textarea id="stress-queries" rows="5" style="width:100%;padding:8px 10px;font-size:13px;border:1px solid #d2d2d7;border-radius:6px;font-family:inherit;resize:vertical" placeholder="设置一分钟后的闹钟&#10;定一个一分钟后响的闹钟&#10;一分钟后叫我"></textarea>
+      </div>
+      <div class="form-group" style="margin-bottom:0">
+        <label style="font-size:13px;color:#1d1d1f;margin-bottom:6px;display:block">期望关键词 <span style="color:#86868b;font-weight:normal">(逗号分隔, 命中任一算符合期望)</span></label>
+        <input id="stress-keywords" style="width:100%;padding:8px 10px;font-size:13px;border:1px solid #d2d2d7;border-radius:6px" placeholder="不能,不会,无法,不支持,帮不了,做不到,没办法" value="不能,不会,无法,不支持,帮不了,做不到,没办法">
+        <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <div>
+            <label style="font-size:12px;color:#86868b;margin-right:4px;display:block;margin-bottom:2px">每条 query 跑几次</label>
+            <input id="stress-n" type="number" value="10" min="1" max="1000" style="width:80px;padding:6px 8px;font-size:13px;border:1px solid #d2d2d7;border-radius:6px">
+          </div>
+          <div>
+            <label style="font-size:12px;color:#86868b;margin-right:4px;display:block;margin-bottom:2px">AIVS 环境</label>
+            <select id="stress-env" style="padding:6px 8px;font-size:13px;border:1px solid #d2d2d7;border-radius:6px">
+              <option value="preview" selected>preview (pv)</option>
+              <option value="production">production</option>
+              <option value="staging">staging</option>
+              <option value="p4t">p4t</option>
+            </select>
+          </div>
+          <div>
+            <label style="font-size:12px;color:#86868b;margin-right:4px;display:block;margin-bottom:2px">device_id</label>
+            <input id="stress-device" value="998148987" style="width:120px;padding:6px 8px;font-size:13px;border:1px solid #d2d2d7;border-radius:6px">
+          </div>
+        </div>
+      </div>
     </div>
-    <div>
-      <label style="font-weight:bold;margin-right:6px">AIVS 环境</label>
-      <select id="stress-env">
-        <option value="preview" selected>preview (pv)</option>
-        <option value="production">production</option>
-        <option value="staging">staging</option>
-        <option value="p4t">p4t</option>
-      </select>
+
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:16px">
+      <button class="btn btn-primary" onclick="startStressTask()">开始压测</button>
+      <span id="stress-estimated" style="font-size:12px;color:#86868b"></span>
     </div>
-    <div>
-      <label style="font-weight:bold;margin-right:6px">device_id</label>
-      <input id="stress-device" value="998148987" style="width:120px">
-    </div>
-    <button onclick="startStressTask()">开始压测</button>
+
+    <div id="stress-task-status" style="margin-bottom:16px;padding:10px 14px;background:#f5f5f7;border-radius:6px;font-size:13px;display:none"></div>
+    <div id="stress-summary" style="margin-bottom:16px"></div>
+    <div id="stress-results"></div>
   </div>
-  <div id="stress-task-status" style="margin:10px 0;padding:8px;background:#f5f5f5;border-radius:4px;display:none"></div>
-  <div id="stress-summary" style="margin:10px 0"></div>
-  <div id="stress-results" style="margin-top:12px"></div>
 </div>
 <!-- 用例执行页面 -->
 <!-- 执行与评测整合页面 -->
@@ -3455,11 +3465,29 @@ function startStressTask() {
     stressCurrentTaskId = d.id;
     var statusEl = document.getElementById('stress-task-status');
     statusEl.style.display = 'block';
-    statusEl.innerHTML = '<b>任务 #' + d.id + '</b> 共 ' + d.total + ' 次调用,进度: 0/' + d.total;
+    statusEl.innerHTML = _stressProgressHtml(d.id, {total: d.total, done: 0, current: 'starting'}, 'running');
     document.getElementById('stress-summary').innerHTML = '';
     document.getElementById('stress-results').innerHTML = '';
     pollStressTaskStatus();
   }).catch(e => alert('请求失败: ' + e));
+}
+
+function _stressProgressHtml(taskId, p, status) {
+  var pct = p.total > 0 ? (p.done / p.total * 100) : 0;
+  var pctStr = pct.toFixed(1);
+  var barColor = status === 'failed' ? '#ff3b30' : (status === 'completed' ? '#34c759' : '#007aff');
+  var statusText = status === 'running' ? '运行中' : (status === 'completed' ? '已完成' : (status === 'failed' ? '失败' : status));
+  var html = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">';
+  html += '<div><span style="color:#86868b;font-size:12px">任务 #' + taskId + '</span> · <span style="font-weight:600;color:' + barColor + '">' + statusText + '</span></div>';
+  html += '<div style="font-size:13px;color:#1d1d1f">' + p.done + '/' + p.total + ' (' + pctStr + '%)</div>';
+  html += '</div>';
+  html += '<div style="height:6px;background:#e5e5ea;border-radius:3px;overflow:hidden">';
+  html += '<div style="height:100%;width:' + pctStr + '%;background:' + barColor + ';transition:width 0.3s"></div>';
+  html += '</div>';
+  if (p.current && status === 'running') {
+    html += '<div style="margin-top:6px;font-size:12px;color:#86868b">' + _esc(p.current) + '</div>';
+  }
+  return html;
 }
 
 function pollStressTaskStatus() {
@@ -3469,16 +3497,13 @@ function pollStressTaskStatus() {
     fetch('/api/stress_tasks/' + stressCurrentTaskId).then(r => r.json()).then(t => {
       var statusEl = document.getElementById('stress-task-status');
       var p = t.progress || {total: 0, done: 0, current: ''};
-      var pct = p.total > 0 ? (p.done / p.total * 100).toFixed(1) : 0;
-      statusEl.innerHTML = '<b>任务 #' + stressCurrentTaskId + '</b> 状态:' + t.status +
-        ' 进度:' + p.done + '/' + p.total + ' (' + pct + '%) ' + (p.current || '');
+      statusEl.innerHTML = _stressProgressHtml(stressCurrentTaskId, p, t.status);
+      if (t.status === 'failed') {
+        statusEl.innerHTML += '<div style="margin-top:8px;color:#ff3b30;font-size:12px">' + _esc(t.error_message || '') + '</div>';
+      }
       if (t.status === 'completed' || t.status === 'failed') {
         clearInterval(_stressPollTimer);
-        if (t.status === 'failed') {
-          statusEl.innerHTML += '<br><span style="color:#ff3b30">失败:' + (t.error_message || '') + '</span>';
-        } else {
-          loadStressResults();
-        }
+        if (t.status === 'completed') loadStressResults();
       }
     }).catch(e => console.error(e));
   }, 2000);
@@ -3487,54 +3512,81 @@ function pollStressTaskStatus() {
 function loadStressResults() {
   fetch('/api/stress_tasks/' + stressCurrentTaskId + '/results').then(r => r.json()).then(d => {
     var s = d.summary || {};
-    var html = '<h4>统计概要</h4>';
-    html += '<table class="table" style="max-width:600px"><tbody>';
-    html += _stressRow('总调用', s.total);
-    html += _stressRow('成功', s.success);
-    html += _stressRow('失败', s.failed);
-    html += _stressRow('关键词命中', s.hit_count + ' (' + s.hit_rate + ')');
-    html += _stressRow('平均耗时', s.avg_ms + ' ms');
-    html += _stressRow('p50 耗时', s.p50_ms + ' ms');
-    html += _stressRow('p99 耗时', s.p99_ms + ' ms');
-    html += _stressRow('环境', s.env);
-    html += _stressRow('device_id', s.device_id);
-    html += _stressRow('关键词', (s.keywords || []).join(', '));
-    html += '</tbody></table>';
+    var hitRateNum = s.total > 0 ? (s.hit_count / s.total * 100) : 0;
+    var hitColor = hitRateNum >= 80 ? '#34c759' : (hitRateNum >= 50 ? '#ff9500' : '#ff3b30');
+
+    var html = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:16px">';
+    html += _stressMetricCard('总调用', s.total, '#1d1d1f');
+    html += _stressMetricCard('成功', s.success, '#34c759');
+    html += _stressMetricCard('失败', s.failed, s.failed > 0 ? '#ff3b30' : '#86868b');
+    html += _stressMetricCard('关键词命中', s.hit_count, hitColor, s.hit_rate);
+    html += _stressMetricCard('平均耗时', (s.avg_ms / 1000).toFixed(1) + 's', '#1d1d1f');
+    html += _stressMetricCard('p50', (s.p50_ms / 1000).toFixed(1) + 's', '#1d1d1f');
+    html += _stressMetricCard('p99', (s.p99_ms / 1000).toFixed(1) + 's', '#1d1d1f');
+    html += _stressMetricCard('环境', s.env || '', '#007aff');
+    html += '</div>';
 
     var perQuery = s.per_query || [];
     if (perQuery.length > 1) {
-      html += '<h4 style="margin-top:14px">按 query 分组</h4><table class="table"><thead><tr>';
-      html += '<th>query</th><th>total</th><th>success</th><th>failed</th><th>hit_count</th><th>hit_rate</th><th>avg_ms</th><th>p50</th><th>p99</th>';
+      html += '<div style="border:1px solid #d2d2d7;border-radius:8px;overflow:hidden;margin-bottom:16px">';
+      html += '<div style="padding:10px 14px;background:#f5f5f7;border-bottom:1px solid #d2d2d7;font-weight:600;font-size:13px">按 query 分组</div>';
+      html += '<table class="table" style="margin:0;font-size:13px"><thead><tr style="background:#fafafa">';
+      html += '<th style="text-align:left;padding:8px 14px">query</th><th style="text-align:right;padding:8px 10px">total</th>';
+      html += '<th style="text-align:right;padding:8px 10px">success</th><th style="text-align:right;padding:8px 10px">failed</th>';
+      html += '<th style="text-align:right;padding:8px 10px">命中</th><th style="text-align:right;padding:8px 14px">命中率</th>';
+      html += '<th style="text-align:right;padding:8px 10px">avg</th><th style="text-align:right;padding:8px 10px">p50</th>';
+      html += '<th style="text-align:right;padding:8px 14px">p99</th>';
       html += '</tr></thead><tbody>';
       for (var i = 0; i < perQuery.length; i++) {
         var q = perQuery[i];
-        html += '<tr><td>' + _esc(q.query) + '</td><td>' + q.total + '</td><td>' + q.success +
-          '</td><td>' + q.failed + '</td><td>' + q.hit_count + '</td><td>' + q.hit_rate +
-          '</td><td>' + q.avg_ms + '</td><td>' + q.p50_ms + '</td><td>' + q.p99_ms + '</td></tr>';
+        html += '<tr style="border-top:1px solid #f0f0f0">';
+        html += '<td style="padding:8px 14px;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + _esc(q.query) + '">' + _esc(q.query) + '</td>';
+        html += '<td style="text-align:right;padding:8px 10px">' + q.total + '</td>';
+        html += '<td style="text-align:right;padding:8px 10px;color:#34c759">' + q.success + '</td>';
+        html += '<td style="text-align:right;padding:8px 10px;' + (q.failed > 0 ? 'color:#ff3b30' : '') + '">' + q.failed + '</td>';
+        html += '<td style="text-align:right;padding:8px 10px;font-weight:600">' + q.hit_count + '</td>';
+        html += '<td style="text-align:right;padding:8px 14px;font-weight:600">' + q.hit_rate + '</td>';
+        html += '<td style="text-align:right;padding:8px 10px;color:#86868b">' + (q.avg_ms / 1000).toFixed(1) + 's</td>';
+        html += '<td style="text-align:right;padding:8px 10px;color:#86868b">' + (q.p50_ms / 1000).toFixed(1) + 's</td>';
+        html += '<td style="text-align:right;padding:8px 14px;color:#86868b">' + (q.p99_ms / 1000).toFixed(1) + 's</td>';
+        html += '</tr>';
       }
       html += '</tbody></table>';
+      html += '</div>';
     }
 
-    html += '<div style="margin-top:14px"><button onclick="exportStressResults()">导出 Excel</button></div>';
+    html += '<button class="btn" onclick="exportStressResults()" style="background:#fafafa">导出 Excel</button>';
     document.getElementById('stress-summary').innerHTML = html;
 
     var replies = d.replies || [];
-    var rHtml = '<h4>详细回复 (' + replies.length + ' 条)</h4>';
-    rHtml += '<div style="max-height:600px;overflow:auto;border:1px solid #eee">';
+    var rHtml = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">';
+    rHtml += '<h4 style="font-size:14px;margin:0">详细回复 (' + replies.length + ' 条)</h4>';
+    rHtml += '<div style="display:flex;gap:8px;align-items:center;font-size:12px;color:#86868b">';
+    rHtml += '<span><span style="display:inline-block;width:10px;height:10px;background:#e8f5e9;border:1px solid #34c759;border-radius:2px;vertical-align:middle"></span> 命中</span>';
+    rHtml += '<span><span style="display:inline-block;width:10px;height:10px;background:#ffebee;border:1px solid #ff3b30;border-radius:2px;vertical-align:middle"></span> 未命中</span>';
+    rHtml += '<span><span style="display:inline-block;width:10px;height:10px;background:#fff3e0;border:1px solid #ff9500;border-radius:2px;vertical-align:middle"></span> 失败</span>';
+    rHtml += '</div>';
+    rHtml += '</div>';
+    rHtml += '<div style="max-height:600px;overflow:auto;border:1px solid #e5e5ea;border-radius:8px">';
     for (var i = 0; i < replies.length; i++) {
       var r = replies[i];
-      var bg = r.ok ? (r.hit ? '#e8f5e9' : '#ffebee') : '#fff3e0';
+      var borderColor = r.ok ? (r.hit ? '#34c759' : '#ff3b30') : '#ff9500';
+      var bgColor = r.ok ? (r.hit ? '#f1f8f4' : '#fdf3f4') : '#fff7ec';
       var hitBadge = r.hit
-        ? '<span style="background:#4caf50;color:#fff;padding:2px 6px;border-radius:3px;font-size:11px">命中</span>'
-        : '<span style="background:#f44336;color:#fff;padding:2px 6px;border-radius:3px;font-size:11px">未命中</span>';
-      rHtml += '<div style="padding:8px;border-bottom:1px solid #f0f0f0;background:' + bg + '">';
-      rHtml += '<div style="font-size:12px;color:#666">#' + r.idx + ' q' + r.q_idx + ' · ' + hitBadge + ' · ' + r.elapsed_ms + 'ms';
-      if (!r.ok) rHtml += ' · <span style="color:#ff3b30">error: ' + _esc(r.error).slice(0, 80) + '</span>';
+        ? '<span style="background:#34c759;color:#fff;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600">命中</span>'
+        : '<span style="background:#ff3b30;color:#fff;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600">未命中</span>';
+      rHtml += '<div style="padding:10px 14px;border-bottom:1px solid #f0f0f0;border-left:3px solid ' + borderColor + ';background:' + bgColor + '">';
+      rHtml += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">';
+      rHtml += '<div style="font-size:12px;color:#86868b">#' + r.idx + ' · q' + r.q_idx + ' · ' + (r.elapsed_ms / 1000).toFixed(1) + 's</div>';
+      rHtml += '<div>' + hitBadge + '</div>';
       rHtml += '</div>';
-      rHtml += '<div style="margin:4px 0"><b>Q:</b> ' + _esc(r.query) + '</div>';
-      rHtml += '<div><b>A:</b> ' + _esc(r.reply) + '</div>';
+      rHtml += '<div style="margin:4px 0;font-size:13px"><span style="color:#86868b;margin-right:6px">Q:</span>' + _esc(r.query) + '</div>';
+      rHtml += '<div style="font-size:13px"><span style="color:#86868b;margin-right:6px">A:</span>' + _esc(r.reply) + '</div>';
+      if (!r.ok) {
+        rHtml += '<div style="margin-top:4px;font-size:12px;color:#ff3b30">error: ' + _esc(r.error).slice(0, 100) + '</div>';
+      }
       if (r.hit_keywords && r.hit_keywords.length) {
-        rHtml += '<div style="font-size:12px;color:#888">命中关键词: ' + r.hit_keywords.join(', ') + '</div>';
+        rHtml += '<div style="margin-top:4px;font-size:12px;color:#34c759">命中: ' + r.hit_keywords.map(_esc).join(', ') + '</div>';
       }
       rHtml += '</div>';
     }
@@ -3543,13 +3595,18 @@ function loadStressResults() {
   }).catch(e => alert('加载结果失败: ' + e));
 }
 
+function _stressMetricCard(label, value, color, sub) {
+  var html = '<div style="border:1px solid #e5e5ea;border-radius:8px;padding:10px 14px;background:#fff">';
+  html += '<div style="font-size:11px;color:#86868b;margin-bottom:4px">' + _esc(String(label)) + '</div>';
+  html += '<div style="font-size:18px;font-weight:600;color:' + (color || '#1d1d1f') + ';line-height:1.2">' + _esc(String(value == null ? '' : value)) + '</div>';
+  if (sub) html += '<div style="font-size:11px;color:#86868b;margin-top:2px">' + _esc(String(sub)) + '</div>';
+  html += '</div>';
+  return html;
+}
+
 function exportStressResults() {
   if (!stressCurrentTaskId) return;
   window.location.href = '/api/stress_tasks/' + stressCurrentTaskId + '/export';
-}
-
-function _stressRow(k, v) {
-  return '<tr><td style="font-weight:bold;width:160px">' + _esc(String(k)) + '</td><td>' + _esc(String(v == null ? '' : v)) + '</td></tr>';
 }
 
 function _esc(s) {
