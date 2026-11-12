@@ -12532,15 +12532,18 @@ def _stress_worker(task_id, user_id):
         done = 0
 
         # 串行:AIVS demo 单 JVM 不支持并发
-        for q_idx, query in enumerate(queries):
-            for i in range(n):
+        # n 轮,每轮顺序遍历所有 query;每轮开始时 new session + 换新 role_id
+        # 同轮内后续 query 不 new session,带前面 query 的历史(完整多轮对话压测)
+        for round_idx in range(1, n + 1):
+            role_id = f"stress_{task_id}_r{round_idx}"
+            for q_idx, query in enumerate(queries):
                 t0 = _t.time()
                 try:
                     result = pipi_api.call_aivs_stream(
                         [{"role": "user", "content": query}],
                         device_id=device_id,
-                        user_id=f"stress_{task_id}",
-                        is_new_session=True,
+                        user_id=role_id,
+                        is_new_session=(q_idx == 0),
                         timeout=90,
                     )
                 except Exception as e:
@@ -12554,6 +12557,7 @@ def _stress_worker(task_id, user_id):
                 ok = not err
                 replies.append({
                     "idx": done,
+                    "round_idx": round_idx,
                     "q_idx": q_idx,
                     "query": query,
                     "ok": ok,
@@ -12569,7 +12573,7 @@ def _stress_worker(task_id, user_id):
                 done += 1
                 _stress_update(task_id, status="running",
                                progress={"total": total, "done": done,
-                                         "current": f"query={q_idx+1}/{len(queries)} idx={i+1}/{n}"})
+                                         "current": f"round {round_idx}/{n} · query {q_idx+1}/{len(queries)}"})
 
         # 统计
         success = sum(1 for r in replies if r["ok"])
@@ -12742,7 +12746,7 @@ def export_stress_results(task_id):
     # Sheet 1: detail
     ws = wb.active
     ws.title = "stress_test"
-    headers = ["idx", "q_idx", "query", "success", "reply", "reply_len",
+    headers = ["idx", "round_idx", "q_idx", "query", "success", "reply", "reply_len",
                "hit", "hit_keywords", "elapsed_ms", "response_time_ms", "ttfb_ms", "error"]
     ws.append(headers)
     header_font = Font(bold=True, color="FFFFFF")
@@ -12758,7 +12762,7 @@ def export_stress_results(task_id):
     ws.freeze_panes = "A2"
     for r_item in replies:
         ws.append([
-            r_item["idx"], r_item["q_idx"], r_item["query"],
+            r_item["idx"], r_item.get("round_idx", ""), r_item["q_idx"], r_item["query"],
             "yes" if r_item["ok"] else "no",
             r_item["reply"], r_item["reply_len"],
             "yes" if r_item["hit"] else "no",
@@ -12769,7 +12773,7 @@ def export_stress_results(task_id):
         for col_idx in range(1, len(headers) + 1):
             ws.cell(row=ws.max_row, column=col_idx).alignment = Alignment(
                 vertical="top", wrap_text=True)
-    widths = {"idx": 6, "q_idx": 6, "query": 40, "success": 8, "reply": 80, "reply_len": 10,
+    widths = {"idx": 6, "round_idx": 9, "q_idx": 6, "query": 40, "success": 8, "reply": 80, "reply_len": 10,
               "hit": 6, "hit_keywords": 24, "elapsed_ms": 12, "response_time_ms": 16,
               "ttfb_ms": 12, "error": 40}
     for col_idx, h in enumerate(headers, 1):
