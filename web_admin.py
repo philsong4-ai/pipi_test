@@ -339,6 +339,22 @@ def _ensure_tables():
         except Exception as e:
             print(f"[STARTUP] Could not extend async_tasks.task_type enum: {e}", flush=True)
 
+        # async_tasks.status 加 stopping/stopped (压测停止功能需要)
+        try:
+            row = execute_query(conn,
+                "SELECT COLUMN_TYPE FROM information_schema.columns WHERE table_schema = DATABASE() "
+                "AND table_name = 'async_tasks' AND column_name = 'status'",
+                fetch_one=True) if USE_MYSQL else None
+            if USE_MYSQL and row and "stopped" not in (row.get("COLUMN_TYPE") or ""):
+                execute_query(conn,
+                    "ALTER TABLE async_tasks MODIFY COLUMN status "
+                    "ENUM('pending','running','completed','failed','cancelled','stopping','stopped') "
+                    "DEFAULT 'pending'")
+                conn.commit()
+                print("[STARTUP] Extended async_tasks.status enum with stopping/stopped", flush=True)
+        except Exception as e:
+            print(f"[STARTUP] Could not extend async_tasks.status enum: {e}", flush=True)
+
         # test_results 加 needs_review 列（judge 分歧超阈值时标记，前端列表 badge 提示）
         try:
             execute_query(conn, "SELECT needs_review FROM test_results LIMIT 1", fetch_one=True)
