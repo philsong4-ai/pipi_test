@@ -3500,7 +3500,25 @@ function stopStressTask(taskId) {
   fetch('/api/stress_tasks/' + taskId + '/stop', {method: 'POST', headers: {'Content-Type': 'application/json'}})
     .then(r => r.json()).then(d => {
       if (d.error) { alert(d.error); return; }
-      // 轮询会继续直到 status 变 stopped
+      loadStressTaskList();
+    }).catch(e => alert('请求失败: ' + e));
+}
+
+function resumeStressTask(taskId) {
+  if (!confirm('确认继续任务 #' + taskId + '?\n将从下一轮开始,保留已完成的回复。')) return;
+  fetch('/api/stress_tasks/' + taskId + '/resume', {method: 'POST', headers: {'Content-Type': 'application/json'}})
+    .then(r => r.json()).then(d => {
+      if (d.error) { alert(d.error); return; }
+      loadStressTaskList();
+    }).catch(e => alert('请求失败: ' + e));
+}
+
+function deleteStressTask(taskId) {
+  if (!confirm('确认删除任务 #' + taskId + '?\n此操作不可撤销。')) return;
+  fetch('/api/stress_tasks/' + taskId, {method: 'DELETE'})
+    .then(r => r.json()).then(d => {
+      if (d.error) { alert(d.error); return; }
+      loadStressTaskList();
     }).catch(e => alert('请求失败: ' + e));
 }
 
@@ -3559,13 +3577,18 @@ function loadStressTaskList(silent) {
         html += '<td style="text-align:right;padding:8px 12px">' + (t.n || '-') + '</td>';
         html += '<td style="padding:8px 12px;color:#86868b;font-size:12px">' + _esc(t.created_at || '-') + '</td>';
         html += '<td style="text-align:right;padding:8px 12px;color:#86868b;font-size:12px">' + (t.elapsed_str || '-') + '</td>';
-        html += '<td style="text-align:center;padding:8px 12px">';
-        if (t.status === 'completed') {
-          html += '<a href="/api/stress_tasks/' + t.id + '/export" style="color:#007aff;text-decoration:none;font-size:12px">导出 Excel</a>';
-        } else if (t.status === 'running') {
+        html += '<td style="text-align:center;padding:8px 12px;white-space:nowrap">';
+        if (t.status === 'running') {
           html += '<button class="btn" onclick="stopStressTask(\'' + t.id + '\')" style="padding:3px 10px;font-size:12px;background:#fff3e0;border-color:#ff9500;color:#ff9500">停止</button>';
-        } else if (t.status === 'stopped' || t.status === 'failed') {
-          html += '<a href="/api/stress_tasks/' + t.id + '/export" style="color:#007aff;text-decoration:none;font-size:12px">导出 Excel</a>';
+        } else if (t.status === 'stopping') {
+          html += '<span style="color:#ff9500;font-size:12px">停止中…</span>';
+        } else if (t.status === 'stopped') {
+          html += '<a href="/api/stress_tasks/' + t.id + '/export" style="color:#007aff;text-decoration:none;font-size:12px;margin-right:8px">导出</a>';
+          html += '<button class="btn" onclick="resumeStressTask(\'' + t.id + '\')" style="padding:3px 10px;font-size:12px;background:#e8f5e9;border-color:#34c759;color:#34c759;margin-right:4px">继续</button>';
+          html += '<button class="btn" onclick="deleteStressTask(\'' + t.id + '\')" style="padding:3px 10px;font-size:12px;background:#fdecea;border-color:#ff3b30;color:#ff3b30">删除</button>';
+        } else if (t.status === 'completed' || t.status === 'failed') {
+          html += '<a href="/api/stress_tasks/' + t.id + '/export" style="color:#007aff;text-decoration:none;font-size:12px;margin-right:8px">导出</a>';
+          html += '<button class="btn" onclick="deleteStressTask(\'' + t.id + '\')" style="padding:3px 10px;font-size:12px;background:#fdecea;border-color:#ff3b30;color:#ff3b30">删除</button>';
         } else {
           html += '<span style="color:#d2d2d7;font-size:12px">—</span>';
         }

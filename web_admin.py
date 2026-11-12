@@ -12494,11 +12494,14 @@ def test_endpoint(eid):
 
 # ─── 固定 query 压测 (stress) ─────────────────────────────────
 
-def _stress_worker(task_id, user_id):
-    """压测 worker:对每条 query 调 AIVS n 次,记录回复 + 关键词命中。
+def _stress_worker(task_id, user_id, resume=False):
+    """压测 worker:对每条 query 调 AIVS n 次,记录回复。
 
-    config_json: {queries: [...], keywords: [...], n: int, env: str, device_id: str}
+    config_json: {queries: [...], n: int, env: str, device_id: str}
     result_json: {replies: [...], summary: {...}}
+
+    resume=True 时:加载已有 replies,从下一轮继续(role_id 仍按 round_idx 递增,
+    不会与历史 role_id 冲突,因为是新的 session/user_id)。
     """
     import time as _t
     try:
@@ -12527,8 +12530,25 @@ def _stress_worker(task_id, user_id):
             return
 
         total = n * len(queries)
+        # resume: 从已有 result_json 加载 replies,计算起始 round_idx
         replies = []
-        done = 0
+        start_round = 1
+        if resume and row.get("result_json"):
+            try:
+                old = json.loads(row["result_json"])
+                replies = list(old.get("replies", []))
+                if replies:
+                    last_round = max((r.get("round_idx", 0) for r in replies), default=0)
+                    start_round = last_round + 1
+                    # 跳过最后一轮未完成的 query:从下一轮开始干净重启
+                    # (因为同轮内的 query 复用 session,中途中断的轮次 session 已失效)
+                print(f"[STRESS] task={task_id} resume from round {start_round},已累计 {len(replies)} 条",
+                      flush=True)
+            except Exception:
+                replies = []
+                start_round = 1
+
+        done = len(replies)
 
         def _is_stopping():
             """检查任务是否被用户请求停止(状态改成 stopping)。"""
@@ -12544,7 +12564,7 @@ def _stress_worker(task_id, user_id):
         # 串行:AIVS demo 单 JVM 不支持并发
         # n 轮,每轮顺序遍历所有 query;每轮开始时 new session + 换新 role_id
         # 同轮内后续 query 不 new session,带前面 query 的历史(完整多轮对话压测)
-        for round_idx in range(1, n + 1):
+        for round_idx in range(start_round, n + 1):
             if _is_stopping():
                 break
             role_id = f"stress_{task_id}_r{round_idx}"
@@ -12751,6 +12771,50 @@ def stop_stress_task(task_id):
         return jsonify({"error": f"任务状态为 {cur_status},无法停止"}), 400
     _stress_update(task_id, status="stopping")
     return jsonify({"ok": True, "status": "stopping"})
+
+
+@app.route("/api/stress_tasks/<task_id>", methods=["DELETE"])
+def delete_stress_task(task_id):
+    """删除压测任务。仅允许 stopped/completed/failed 状态,running/stopping 不能删。"""
+    uid = _current_uid()
+    conn = get_db_connection()
+    row = execute_query(conn, "SELECT status FROM async_tasks WHERE id = %s AND user_id = %s",
+                        (task_id, uid), fetch_one=True)
+    if not row:
+        conn.close()
+        return jsonify({"error": "not found"}), 404
+    cur_status = row_to_dict(row).get("status", "")
+    if cur_status in ("running", "stopping", "pending"):
+        conn.close()
+        return jsonify({"error": f"任务状态为 {cur_status},请先停止"}), 400
+    execute_query(conn, "DELETE FROM async_tasks WHERE id = %s AND user_id = %s",
+                  (task_id, uid))
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/stress_tasks/<task_id>/resume", methods=["POST"])
+def resume_stress_task(task_id):
+    """继续已停止的压测任务。从下一轮开始,保留已完成的 replies。"""
+    uid = _current_uid()
+    conn = get_db_connection()
+    row = execute_query(conn, "SELECT status, result_json FROM async_tasks WHERE id = %s AND user_id = %s",
+                        (task_id, uid), fetch_one=True)
+    conn.close()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    row = row_to_dict(row)
+    cur_status = row.get("status", "")
+    if cur_status != "stopped":
+        return jsonify({"error": f"任务状态为 {cur_status},仅 stopped 可继续"}), 400
+    if not row.get("result_json"):
+        return jsonify({"error": "无已完成结果,无法继续"}), 400
+    # 标记回 running,worker 接管
+    _stress_update(task_id, status="running")
+    threading.Thread(target=_stress_worker, args=(task_id, uid), kwargs={"resume": True},
+                     daemon=True).start()
+    return jsonify({"ok": True, "status": "running"})
 
 
 @app.route("/api/stress_tasks/<task_id>/results", methods=["GET"])
