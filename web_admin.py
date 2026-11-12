@@ -329,13 +329,13 @@ def _ensure_tables():
                 "SELECT COLUMN_TYPE FROM information_schema.columns WHERE table_schema = DATABASE() "
                 "AND table_name = 'async_tasks' AND column_name = 'task_type'",
                 fetch_one=True) if USE_MYSQL else None
-            if USE_MYSQL and row and "fixed_gen" not in (row.get("COLUMN_TYPE") or ""):
+            if USE_MYSQL and row and "stress" not in (row.get("COLUMN_TYPE") or ""):
                 execute_query(conn,
                     "ALTER TABLE async_tasks MODIFY COLUMN task_type "
                     "ENUM('generate','execute','evaluate','rtgen','rtexec','rteval',"
-                    "'fixed_gen','fixed_exec','fixed_eval') NOT NULL")
+                    "'fixed_gen','fixed_exec','fixed_eval','stress') NOT NULL")
                 conn.commit()
-                print("[STARTUP] Extended async_tasks.task_type enum with fixed_gen/fixed_exec/fixed_eval", flush=True)
+                print("[STARTUP] Extended async_tasks.task_type enum with stress", flush=True)
         except Exception as e:
             print(f"[STARTUP] Could not extend async_tasks.task_type enum: {e}", flush=True)
 
@@ -12490,6 +12490,342 @@ def test_endpoint(eid):
 
     except Exception as e:
         return jsonify({"ok": False, "error": f"接口调用失败: {str(e)}"})
+
+
+# ─── 固定 query 压测 (stress) ─────────────────────────────────
+
+def _stress_worker(task_id, user_id):
+    """压测 worker:对每条 query 调 AIVS n 次,记录回复 + 关键词命中。
+
+    config_json: {queries: [...], keywords: [...], n: int, env: str, device_id: str}
+    result_json: {replies: [...], summary: {...}}
+    """
+    import time as _t
+    try:
+        conn = get_db_connection()
+        row = execute_query(conn, "SELECT * FROM async_tasks WHERE id = %s AND user_id = %s",
+                            (task_id, user_id), fetch_one=True)
+        conn.close()
+        if not row:
+            return
+        row = row_to_dict(row)
+        config = json.loads(row.get("config_json") or "{}")
+        queries = config.get("queries", [])
+        keywords = [k.strip() for k in config.get("keywords", []) if k.strip()]
+        n = int(config.get("n", 1))
+        env = config.get("env", "preview")
+        device_id = config.get("device_id", "998148987")
+
+        if not queries or n <= 0:
+            _stress_update(task_id, status="failed", error_message="queries 为空或 n<=0")
+            return
+
+        # 切环境
+        try:
+            pipi_api.set_aivs_env(env)
+        except Exception as e:
+            _stress_update(task_id, status="failed", error_message=f"set_aivs_env({env}) failed: {e}")
+            return
+
+        total = n * len(queries)
+        replies = []
+        done = 0
+
+        # 串行:AIVS demo 单 JVM 不支持并发
+        for q_idx, query in enumerate(queries):
+            for i in range(n):
+                t0 = _t.time()
+                try:
+                    result = pipi_api.call_aivs_stream(
+                        [{"role": "user", "content": query}],
+                        device_id=device_id,
+                        user_id=f"stress_{task_id}",
+                        is_new_session=True,
+                        timeout=90,
+                    )
+                except Exception as e:
+                    result = {"full_text": "", "error": f"exception: {e}",
+                              "response_time_ms": -1, "ttfb_ms": -1}
+                elapsed_ms = int((_t.time() - t0) * 1000)
+                reply = result.get("full_text", "") or ""
+                err = result.get("error") or ""
+                hit_keywords = [kw for kw in keywords if kw in reply] if keywords else []
+                hit = bool(hit_keywords) if keywords else False
+                ok = not err
+                replies.append({
+                    "idx": done,
+                    "q_idx": q_idx,
+                    "query": query,
+                    "ok": ok,
+                    "reply": reply,
+                    "reply_len": len(reply),
+                    "hit": hit,
+                    "hit_keywords": hit_keywords,
+                    "elapsed_ms": elapsed_ms,
+                    "response_time_ms": result.get("response_time_ms", -1),
+                    "ttfb_ms": result.get("ttfb_ms", -1),
+                    "error": err,
+                })
+                done += 1
+                _stress_update(task_id, status="running",
+                               progress={"total": total, "done": done,
+                                         "current": f"query={q_idx+1}/{len(queries)} idx={i+1}/{n}"})
+
+        # 统计
+        success = sum(1 for r in replies if r["ok"])
+        failed = total - success
+        hit_count = sum(1 for r in replies if r["hit"])
+        elapsed_list = sorted([r["elapsed_ms"] for r in replies])
+        avg_ms = sum(elapsed_list) / total if total else 0
+        p50_ms = elapsed_list[total // 2] if total else 0
+        p99_ms = elapsed_list[min(total - 1, int(total * 0.99))] if total else 0
+
+        # 按 query 分组统计
+        per_query = []
+        for q_idx, query in enumerate(queries):
+            group = [r for r in replies if r["q_idx"] == q_idx]
+            g_total = len(group)
+            g_hit = sum(1 for r in group if r["hit"])
+            g_ok = sum(1 for r in group if r["ok"])
+            g_elapsed = sorted([r["elapsed_ms"] for r in group])
+            per_query.append({
+                "query": query,
+                "total": g_total,
+                "success": g_ok,
+                "failed": g_total - g_ok,
+                "hit_count": g_hit,
+                "hit_rate": f"{g_hit}/{g_total} = {g_hit/g_total*100:.1f}%" if g_total else "0",
+                "avg_ms": int(sum(g_elapsed) / g_total) if g_total else 0,
+                "p50_ms": g_elapsed[g_total // 2] if g_total else 0,
+                "p99_ms": g_elapsed[min(g_total - 1, int(g_total * 0.99))] if g_total else 0,
+            })
+
+        summary = {
+            "total": total,
+            "success": success,
+            "failed": failed,
+            "hit_count": hit_count,
+            "hit_rate": f"{hit_count}/{total} = {hit_count/total*100:.1f}%" if total else "0",
+            "avg_ms": int(avg_ms),
+            "p50_ms": p50_ms,
+            "p99_ms": p99_ms,
+            "env": env,
+            "device_id": device_id,
+            "keywords": keywords,
+            "per_query": per_query,
+        }
+        _stress_update(task_id, status="completed", result={"replies": replies, "summary": summary})
+        print(f"[STRESS] task={task_id} done, hit_rate={summary['hit_rate']}", flush=True)
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        _stress_update(task_id, status="failed", error_message=str(e)[:500])
+
+
+def _stress_update(task_id, status="running", progress=None, result=None, error_message=None):
+    """直接 SQL 更新 async_tasks,绕过 _update_async_task 的字段白名单。"""
+    conn = get_db_connection()
+    sets = ["status = %s"]
+    params = [status]
+    if progress is not None:
+        sets.append("progress_json = %s")
+        params.append(json.dumps(progress, ensure_ascii=False))
+    if result is not None:
+        sets.append("result_json = %s")
+        params.append(json.dumps(result, ensure_ascii=False))
+    if error_message is not None:
+        sets.append("error_message = %s")
+        params.append(error_message)
+    params.append(task_id)
+    execute_query(conn, f"UPDATE async_tasks SET {', '.join(sets)} WHERE id = %s", params)
+    conn.commit()
+    conn.close()
+
+
+@app.route("/api/stress_tasks", methods=["POST"])
+def create_stress_task():
+    """创建压测任务。body: {queries, keywords, n, env, device_id}"""
+    data = request.get_json() or {}
+    queries_raw = data.get("queries", "")
+    if isinstance(queries_raw, str):
+        queries = [q.strip() for q in queries_raw.splitlines() if q.strip()]
+    else:
+        queries = [str(q).strip() for q in queries_raw if str(q).strip()]
+    keywords_raw = data.get("keywords", "")
+    if isinstance(keywords_raw, str):
+        keywords = [k.strip() for k in keywords_raw.split(",") if k.strip()]
+    else:
+        keywords = [str(k).strip() for k in keywords_raw if str(k).strip()]
+    n = max(1, min(1000, int(data.get("n", 100))))
+    env = data.get("env", "preview")
+    device_id = data.get("device_id", "998148987")
+    if not queries:
+        return jsonify({"error": "queries 不能为空"}), 400
+
+    task_id = f"stress_{int(time.time()*1000)}"
+    uid = _current_uid()
+    conn = get_db_connection()
+    execute_query(conn,
+        "INSERT INTO async_tasks (id, task_type, status, persona_id, config_json, progress_json, result_json, user_id) "
+        "VALUES (%s, 'stress', 'running', '', %s, %s, '', %s)",
+        (task_id, json.dumps({"queries": queries, "keywords": keywords, "n": n,
+                              "env": env, "device_id": device_id}, ensure_ascii=False),
+         json.dumps({"total": n * len(queries), "done": 0, "current": "starting"}, ensure_ascii=False),
+         uid))
+    conn.commit()
+    conn.close()
+
+    threading.Thread(target=_stress_worker, args=(task_id, uid), daemon=True).start()
+    return jsonify({"id": task_id, "total": n * len(queries)})
+
+
+@app.route("/api/stress_tasks/<task_id>", methods=["GET"])
+def get_stress_task(task_id):
+    """返回 status + progress + summary(若有)。"""
+    uid = _current_uid()
+    conn = get_db_connection()
+    row = execute_query(conn, "SELECT * FROM async_tasks WHERE id = %s AND user_id = %s",
+                        (task_id, uid), fetch_one=True)
+    conn.close()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    row = row_to_dict(row)
+    out = {"status": row.get("status", ""), "error_message": row.get("error_message", "")}
+    if row.get("progress_json"):
+        out["progress"] = json.loads(row["progress_json"])
+    if row.get("result_json"):
+        r = json.loads(row["result_json"])
+        out["summary"] = r.get("summary", {})
+    return jsonify(out)
+
+
+@app.route("/api/stress_tasks/<task_id>/results", methods=["GET"])
+def get_stress_results(task_id):
+    """返回完整 replies + summary。"""
+    uid = _current_uid()
+    conn = get_db_connection()
+    row = execute_query(conn, "SELECT * FROM async_tasks WHERE id = %s AND user_id = %s",
+                        (task_id, uid), fetch_one=True)
+    conn.close()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    row = row_to_dict(row)
+    if not row.get("result_json"):
+        return jsonify({"replies": [], "summary": {}})
+    r = json.loads(row["result_json"])
+    return jsonify({"replies": r.get("replies", []), "summary": r.get("summary", {})})
+
+
+@app.route("/api/stress_tasks/<task_id>/export", methods=["GET"])
+def export_stress_results(task_id):
+    """导出 Excel。"""
+    from io import BytesIO
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
+
+    uid = _current_uid()
+    conn = get_db_connection()
+    row = execute_query(conn, "SELECT * FROM async_tasks WHERE id = %s AND user_id = %s",
+                        (task_id, uid), fetch_one=True)
+    conn.close()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    row = row_to_dict(row)
+    config = json.loads(row.get("config_json") or "{}")
+    if not row.get("result_json"):
+        return jsonify({"error": "结果尚未生成"}), 400
+    r = json.loads(row["result_json"])
+    replies = r.get("replies", [])
+    summary = r.get("summary", {})
+
+    wb = Workbook()
+    # Sheet 1: detail
+    ws = wb.active
+    ws.title = "stress_test"
+    headers = ["idx", "q_idx", "query", "success", "reply", "reply_len",
+               "hit", "hit_keywords", "elapsed_ms", "response_time_ms", "ttfb_ms", "error"]
+    ws.append(headers)
+    header_font = Font(bold=True, color="FFFFFF")
+    header_fill = PatternFill(start_color="4472C4", end_color="4472C4", fill_type="solid")
+    thin = Border(left=Side(style="thin"), right=Side(style="thin"),
+                  top=Side(style="thin"), bottom=Side(style="thin"))
+    for col_idx in range(1, len(headers) + 1):
+        c = ws.cell(row=1, column=col_idx)
+        c.font = header_font
+        c.fill = header_fill
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        c.border = thin
+    ws.freeze_panes = "A2"
+    for r_item in replies:
+        ws.append([
+            r_item["idx"], r_item["q_idx"], r_item["query"],
+            "yes" if r_item["ok"] else "no",
+            r_item["reply"], r_item["reply_len"],
+            "yes" if r_item["hit"] else "no",
+            ",".join(r_item.get("hit_keywords", [])),
+            r_item["elapsed_ms"], r_item.get("response_time_ms", -1),
+            r_item.get("ttfb_ms", -1), r_item.get("error", ""),
+        ])
+        for col_idx in range(1, len(headers) + 1):
+            ws.cell(row=ws.max_row, column=col_idx).alignment = Alignment(
+                vertical="top", wrap_text=True)
+    widths = {"idx": 6, "q_idx": 6, "query": 40, "success": 8, "reply": 80, "reply_len": 10,
+              "hit": 6, "hit_keywords": 24, "elapsed_ms": 12, "response_time_ms": 16,
+              "ttfb_ms": 12, "error": 40}
+    for col_idx, h in enumerate(headers, 1):
+        ws.column_dimensions[ws.cell(row=1, column=col_idx).column_letter].width = widths.get(h, 15)
+
+    # Sheet 2: summary
+    ws2 = wb.create_sheet("summary")
+    ws2.append(["metric", "value"])
+    for col_idx in range(1, 3):
+        c = ws2.cell(row=1, column=col_idx)
+        c.font = header_font
+        c.fill = header_fill
+    summary_rows = [
+        ["queries", "\n".join(config.get("queries", []))],
+        ["keywords", ",".join(config.get("keywords", []))],
+        ["aivs_env", config.get("env", "")],
+        ["device_id", config.get("device_id", "")],
+        ["n_per_query", config.get("n", 0)],
+        ["total", summary.get("total", 0)],
+        ["success", summary.get("success", 0)],
+        ["failed", summary.get("failed", 0)],
+        ["hit_count", summary.get("hit_count", 0)],
+        ["hit_rate", summary.get("hit_rate", "")],
+        ["avg_ms", summary.get("avg_ms", 0)],
+        ["p50_ms", summary.get("p50_ms", 0)],
+        ["p99_ms", summary.get("p99_ms", 0)],
+    ]
+    for row_data in summary_rows:
+        ws2.append(row_data)
+    ws2.column_dimensions["A"].width = 24
+    ws2.column_dimensions["B"].width = 60
+
+    # Sheet 3: per_query
+    per_query = summary.get("per_query", [])
+    if per_query:
+        ws3 = wb.create_sheet("per_query")
+        ws3.append(["query", "total", "success", "failed", "hit_count", "hit_rate",
+                    "avg_ms", "p50_ms", "p99_ms"])
+        for col_idx in range(1, 10):
+            c = ws3.cell(row=1, column=col_idx)
+            c.font = header_font
+            c.fill = header_fill
+        for q_stat in per_query:
+            ws3.append([q_stat["query"], q_stat["total"], q_stat["success"],
+                        q_stat["failed"], q_stat["hit_count"], q_stat["hit_rate"],
+                        q_stat["avg_ms"], q_stat["p50_ms"], q_stat["p99_ms"]])
+        ws3.column_dimensions["A"].width = 40
+        for col in "BCDEFGHI":
+            ws3.column_dimensions[col].width = 14
+
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(buf, as_attachment=True,
+                     download_name=f"stress_{task_id}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 # ─── 启动 ─────────────────────────────────────────
