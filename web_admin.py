@@ -12541,19 +12541,18 @@ def _stress_worker(task_id, user_id, resume=False):
     try:
         # ── 排队阶段:全局只允许 1 个 stress 任务 running ──
         # CAS:UPDATE 自己 status=queued→running,前提是没有其他 running 的 stress 任务
-        # 用一条 UPDATE + 子查询保证原子性(gunicorn 多进程下也安全)
+        # 用 LEFT JOIN + IS NULL 避开 MySQL 1093(不能在 UPDATE 子查询里引用同表)
         waited = 0
         while True:
             conn = get_db_connection()
             cur = conn.cursor()
-            # 子查询:检查除自己外是否有其他 running 的 stress 任务
-            # 若无,且自己仍是 queued,则原子改 running
             if USE_MYSQL:
+                # LEFT JOIN 找其他 running 的 stress 任务,IS NULL 表示没有
                 cur.execute(
-                    "UPDATE async_tasks SET status = 'running' "
-                    "WHERE id = %s AND status = 'queued' "
-                    "AND NOT EXISTS (SELECT 1 FROM async_tasks o "
-                    "WHERE o.task_type = 'stress' AND o.status = 'running' AND o.id <> %s)",
+                    "UPDATE async_tasks t LEFT JOIN async_tasks o "
+                    "ON o.task_type = 'stress' AND o.status = 'running' AND o.id <> %s "
+                    "SET t.status = 'running' "
+                    "WHERE t.id = %s AND t.status = 'queued' AND o.id IS NULL",
                     (task_id, task_id))
             else:
                 cur.execute(
