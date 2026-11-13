@@ -12539,16 +12539,29 @@ def _stress_worker(task_id, user_id, resume=False):
     """
     import time as _t
     try:
-        # ── 排队阶段:CAS 把自己从 queued 改 running,失败则轮询等待 ──
-        # 用原子 UPDATE 的 rowcount 保证只有一个 queued 任务能成功变 running
+        # ── 排队阶段:全局只允许 1 个 stress 任务 running ──
+        # CAS:UPDATE 自己 status=queued→running,前提是没有其他 running 的 stress 任务
+        # 用一条 UPDATE + 子查询保证原子性(gunicorn 多进程下也安全)
         waited = 0
         while True:
             conn = get_db_connection()
             cur = conn.cursor()
-            cur.execute(
-                "UPDATE async_tasks SET status = 'running' "
-                "WHERE id = %s AND status = 'queued'",
-                (task_id,))
+            # 子查询:检查除自己外是否有其他 running 的 stress 任务
+            # 若无,且自己仍是 queued,则原子改 running
+            if USE_MYSQL:
+                cur.execute(
+                    "UPDATE async_tasks SET status = 'running' "
+                    "WHERE id = %s AND status = 'queued' "
+                    "AND NOT EXISTS (SELECT 1 FROM async_tasks o "
+                    "WHERE o.task_type = 'stress' AND o.status = 'running' AND o.id <> %s)",
+                    (task_id, task_id))
+            else:
+                cur.execute(
+                    "UPDATE async_tasks SET status = 'running' "
+                    "WHERE id = ? AND status = 'queued' "
+                    "AND NOT EXISTS (SELECT 1 FROM async_tasks o "
+                    "WHERE o.task_type = 'stress' AND o.status = 'running' AND o.id <> ?)",
+                    (task_id, task_id))
             ok = cur.rowcount > 0
             conn.commit()
             conn.close()
