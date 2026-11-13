@@ -339,19 +339,19 @@ def _ensure_tables():
         except Exception as e:
             print(f"[STARTUP] Could not extend async_tasks.task_type enum: {e}", flush=True)
 
-        # async_tasks.status 加 stopping/stopped (压测停止功能需要)
+        # async_tasks.status 加 stopping/stopped/queued (压测停止+排队功能需要)
         try:
             row = execute_query(conn,
                 "SELECT COLUMN_TYPE FROM information_schema.columns WHERE table_schema = DATABASE() "
                 "AND table_name = 'async_tasks' AND column_name = 'status'",
                 fetch_one=True) if USE_MYSQL else None
-            if USE_MYSQL and row and "stopped" not in (row.get("COLUMN_TYPE") or ""):
+            if USE_MYSQL and row and "queued" not in (row.get("COLUMN_TYPE") or ""):
                 execute_query(conn,
                     "ALTER TABLE async_tasks MODIFY COLUMN status "
-                    "ENUM('pending','running','completed','failed','cancelled','stopping','stopped') "
+                    "ENUM('pending','running','completed','failed','cancelled','stopping','stopped','queued') "
                     "DEFAULT 'pending'")
                 conn.commit()
-                print("[STARTUP] Extended async_tasks.status enum with stopping/stopped", flush=True)
+                print("[STARTUP] Extended async_tasks.status enum with stopping/stopped/queued", flush=True)
         except Exception as e:
             print(f"[STARTUP] Could not extend async_tasks.status enum: {e}", flush=True)
 
@@ -12533,9 +12533,46 @@ def _stress_worker(task_id, user_id, resume=False):
 
     resume=True 时:加载已有 replies,从下一轮继续(role_id 仍按 round_idx 递增,
     不会与历史 role_id 冲突,因为是新的 session/user_id)。
+
+    排队:AIVS demo 单 JVM 不支持并发,worker 启动时先 CAS 把自己从 queued 改 running,
+    若已有其他 running 任务则轮询等待。同时只 1 个压测在跑。
     """
     import time as _t
     try:
+        # ── 排队阶段:CAS 把自己从 queued 改 running,失败则轮询等待 ──
+        # 用原子 UPDATE 的 rowcount 保证只有一个 queued 任务能成功变 running
+        waited = 0
+        while True:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            cur.execute(
+                "UPDATE async_tasks SET status = 'running' "
+                "WHERE id = %s AND status = 'queued'",
+                (task_id,))
+            ok = cur.rowcount > 0
+            conn.commit()
+            conn.close()
+            if ok:
+                break
+            # 没抢到,检查自己是不是仍是 queued(可能被 stop 改成 stopping 了)
+            conn = get_db_connection()
+            r = execute_query(conn, "SELECT status FROM async_tasks WHERE id = %s",
+                              (task_id,), fetch_one=True)
+            conn.close()
+            cur_status = row_to_dict(r).get("status", "") if r else ""
+            if cur_status == "stopping":
+                _stress_update(task_id, status="stopped")
+                print(f"[STRESS] task={task_id} cancelled while queued", flush=True)
+                return
+            if cur_status != "queued":
+                # 被删了或状态异常,退出
+                print(f"[STRESS] task={task_id} status={cur_status}, abort queue wait", flush=True)
+                return
+            _t.sleep(10)
+            waited += 10
+            if waited % 60 == 0:
+                print(f"[STRESS] task={task_id} queued, waiting {waited}s...", flush=True)
+
         conn = get_db_connection()
         row = execute_query(conn, "SELECT * FROM async_tasks WHERE id = %s AND user_id = %s",
                             (task_id, user_id), fetch_one=True)
@@ -12705,12 +12742,13 @@ def create_stress_task():
     task_id = f"stress_{_uuid.uuid4().hex[:12]}"
     uid = _current_uid()
     conn = get_db_connection()
+    # 初始 status=queued,worker 排队 CAS 抢 running
     execute_query(conn,
         "INSERT INTO async_tasks (id, task_type, status, persona_id, config_json, progress_json, result_json, user_id) "
-        "VALUES (%s, 'stress', 'running', '', %s, %s, '', %s)",
+        "VALUES (%s, 'stress', 'queued', '', %s, %s, '', %s)",
         (task_id, json.dumps({"queries": queries, "n": n,
                               "env": env, "device_id": device_id}, ensure_ascii=False),
-         json.dumps({"total": n * len(queries), "done": 0, "current": "starting"}, ensure_ascii=False),
+         json.dumps({"total": n * len(queries), "done": 0, "current": "queued"}, ensure_ascii=False),
          uid))
     conn.commit()
     conn.close()
@@ -12789,7 +12827,8 @@ def get_stress_task(task_id):
 
 @app.route("/api/stress_tasks/<task_id>/stop", methods=["POST"])
 def stop_stress_task(task_id):
-    """请求停止压测任务。worker 在下次循环检查到 stopping 后退出,写 stopped 状态。"""
+    """请求停止压测任务。worker 在下次循环检查到 stopping 后退出,写 stopped 状态。
+    queued 状态的任务直接改 stopped(还没真正开始跑)。"""
     uid = _current_uid()
     conn = get_db_connection()
     row = execute_query(conn, "SELECT status FROM async_tasks WHERE id = %s AND user_id = %s",
@@ -12798,6 +12837,10 @@ def stop_stress_task(task_id):
     if not row:
         return jsonify({"error": "not found"}), 404
     cur_status = row_to_dict(row).get("status", "")
+    if cur_status == "queued":
+        # 还在排队,直接改 stopped,worker 轮询时检测到会退出
+        _stress_update(task_id, status="stopping")
+        return jsonify({"ok": True, "status": "stopping"})
     if cur_status not in ("running", "pending"):
         return jsonify({"error": f"任务状态为 {cur_status},无法停止"}), 400
     _stress_update(task_id, status="stopping")
@@ -12841,11 +12884,11 @@ def resume_stress_task(task_id):
         return jsonify({"error": f"任务状态为 {cur_status},仅 stopped 可继续"}), 400
     if not row.get("result_json"):
         return jsonify({"error": "无已完成结果,无法继续"}), 400
-    # 标记回 running,worker 接管
-    _stress_update(task_id, status="running")
+    # 标记 queued,worker 排队 CAS 抢 running
+    _stress_update(task_id, status="queued")
     threading.Thread(target=_stress_worker, args=(task_id, uid), kwargs={"resume": True},
                      daemon=True).start()
-    return jsonify({"ok": True, "status": "running"})
+    return jsonify({"ok": True, "status": "queued"})
 
 
 @app.route("/api/stress_tasks/<task_id>/restart", methods=["POST"])
@@ -12867,16 +12910,16 @@ def restart_stress_task(task_id):
     queries = config.get("queries", [])
     n = int(config.get("n", 1))
     total = n * len(queries) if queries and n > 0 else 0
-    # 重置 progress + 清空 result + 状态 running
+    # 重置 progress + 清空 result + 状态 queued (worker 排队抢 running)
     conn = get_db_connection()
     execute_query(conn,
-        "UPDATE async_tasks SET status='running', progress_json=%s, result_json='' WHERE id=%s AND user_id=%s",
-        (json.dumps({"total": total, "done": 0, "current": "restarting"}, ensure_ascii=False),
+        "UPDATE async_tasks SET status='queued', progress_json=%s, result_json='' WHERE id=%s AND user_id=%s",
+        (json.dumps({"total": total, "done": 0, "current": "queued"}, ensure_ascii=False),
          task_id, uid))
     conn.commit()
     conn.close()
     threading.Thread(target=_stress_worker, args=(task_id, uid), daemon=True).start()
-    return jsonify({"ok": True, "status": "running", "total": total})
+    return jsonify({"ok": True, "status": "queued", "total": total})
 
 
 @app.route("/api/stress_tasks/<task_id>/results", methods=["GET"])

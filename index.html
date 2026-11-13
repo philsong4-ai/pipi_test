@@ -3475,14 +3475,16 @@ function startStressTask() {
 function _stressProgressHtml(taskId, p, status) {
   var pct = p.total > 0 ? (p.done / p.total * 100) : 0;
   var pctStr = pct.toFixed(1);
-  var barColor = status === 'failed' ? '#ff3b30' : (status === 'completed' ? '#34c759' : (status === 'stopping' ? '#ff9500' : (status === 'stopped' ? '#86868b' : '#007aff')));
-  var statusText = status === 'running' ? '运行中' : (status === 'completed' ? '已完成' : (status === 'failed' ? '失败' : (status === 'stopping' ? '停止中...' : (status === 'stopped' ? '已停止' : status))));
+  var barColor = status === 'failed' ? '#ff3b30' : (status === 'completed' ? '#34c759' : (status === 'stopping' ? '#ff9500' : (status === 'stopped' ? '#86868b' : (status === 'queued' ? '#8e8e93' : '#007aff'))));
+  var statusText = status === 'running' ? '运行中' : (status === 'completed' ? '已完成' : (status === 'failed' ? '失败' : (status === 'stopping' ? '停止中...' : (status === 'stopped' ? '已停止' : (status === 'queued' ? '排队中...' : status)))));
   var html = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">';
   html += '<div><span style="color:#86868b;font-size:12px">任务 #' + taskId + '</span> · <span style="font-weight:600;color:' + barColor + '">' + statusText + '</span></div>';
   html += '<div style="display:flex;align-items:center;gap:10px">';
   html += '<div style="font-size:13px;color:#1d1d1f">' + p.done + '/' + p.total + ' (' + pctStr + '%)</div>';
   if (status === 'running') {
     html += '<button class="btn" onclick="stopStressTask(\'' + taskId + '\')" style="padding:3px 10px;font-size:12px;background:#fff3e0;border-color:#ff9500;color:#ff9500">停止</button>';
+  } else if (status === 'queued') {
+    html += '<button class="btn" onclick="stopStressTask(\'' + taskId + '\')" style="padding:3px 10px;font-size:12px;background:#fff3e0;border-color:#ff9500;color:#ff9500">取消</button>';
   }
   html += '</div>';
   html += '</div>';
@@ -3574,7 +3576,7 @@ function loadStressTaskList(silent) {
       html += '</tr></thead><tbody>';
       for (var i = 0; i < list.length; i++) {
         var t = list[i];
-        var statusColor = t.status === 'completed' ? '#34c759' : (t.status === 'failed' ? '#ff3b30' : (t.status === 'running' ? '#007aff' : (t.status === 'stopping' ? '#ff9500' : (t.status === 'stopped' ? '#86868b' : '#86868b'))));
+        var statusColor = t.status === 'completed' ? '#34c759' : (t.status === 'failed' ? '#ff3b30' : (t.status === 'running' ? '#007aff' : (t.status === 'stopping' ? '#ff9500' : (t.status === 'queued' ? '#8e8e93' : (t.status === 'stopped' ? '#86868b' : '#86868b')))));
         var p = t.progress || {done: 0, total: 0};
         var pct = p.total > 0 ? (p.done / p.total * 100).toFixed(0) + '%' : '-';
         html += '<tr style="border-top:1px solid #f0f0f0">';
@@ -3589,6 +3591,9 @@ function loadStressTaskList(silent) {
         html += '<td style="text-align:center;padding:8px 12px;white-space:nowrap">';
         if (t.status === 'running') {
           html += '<button class="btn" onclick="stopStressTask(\'' + t.id + '\')" style="padding:3px 10px;font-size:12px;background:#fff3e0;border-color:#ff9500;color:#ff9500">停止</button>';
+        } else if (t.status === 'queued') {
+          html += '<span style="color:#8e8e93;font-size:12px;margin-right:6px">排队中</span>';
+          html += '<button class="btn" onclick="stopStressTask(\'' + t.id + '\')" style="padding:3px 10px;font-size:12px;background:#fff3e0;border-color:#ff9500;color:#ff9500">取消</button>';
         } else if (t.status === 'stopping') {
           html += '<span style="color:#ff9500;font-size:12px">停止中…</span>';
         } else if (t.status === 'stopped') {
