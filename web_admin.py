@@ -1634,10 +1634,17 @@ def test_chat():
     extract_facts = data.get("extract_facts", True)
     override_target_api = data.get("target_api")  # 可选：覆盖 persona 的 target_api
     is_new_session = bool(data.get("is_new_session", False))  # 维度切换首条用例首轮传 true,SDK RenewSession 清空上维度 context
+    # aivs_env: worker 通过 HTTP 自调时透传,设到 threading.local 让 call_aivs_stream 拿到
+    # 不传或为空则恢复全局默认(production)
+    aivs_env_param = (data.get("aivs_env") or "").strip() or None
+    if aivs_env_param is not None:
+        pipi_api.set_aivs_env(aivs_env_param)
 
     if not persona_id:
+        if aivs_env_param is not None: pipi_api.set_aivs_env(None)
         return jsonify({"error": "persona_id is required"}), 400
     if not message:
+        if aivs_env_param is not None: pipi_api.set_aivs_env(None)
         return jsonify({"error": "message is required"}), 400
 
     # 获取用户画像
@@ -1646,6 +1653,7 @@ def test_chat():
     conn.close()
 
     if not row:
+        if aivs_env_param is not None: pipi_api.set_aivs_env(None)
         return jsonify({"error": f"persona_id '{persona_id}' not found"}), 404
 
     persona_data = row_to_dict(row)
@@ -1722,6 +1730,8 @@ def test_chat():
             except Exception as e:
                 print(f"[TEST CHAT FACT ERROR] {persona_id}: {e}", flush=True)
 
+    if aivs_env_param is not None:
+        pipi_api.set_aivs_env(None)
     return jsonify({
         "persona_id": persona_id,
         "user_message": message,
@@ -5509,6 +5519,7 @@ def _execute_task_worker(task_id, user_id=None, slot_type=None):
                                     "persona_id": persona_id, "device_id": device_id, "message": msg,
                                     "extract_facts": True, "target_api": target_api,
                                     "is_new_session": is_first_round_new_session and i == 0,
+                                    "aivs_env": pipi_api.get_aivs_env(),
                                 },
                                 headers=headers,
                                 timeout=120
@@ -9465,7 +9476,8 @@ def _execute_fixed_task_worker(task_id, user_id=None, slot_type=None):
                         headers["X-CLI-Token"] = CLI_TOKEN
                     resp = req.post(
                         "http://127.0.0.1:8080/api/test/chat",
-                        json={"persona_id": device_id, "message": msg, "extract_facts": False},
+                        json={"persona_id": device_id, "message": msg, "extract_facts": False,
+                              "aivs_env": pipi_api.get_aivs_env()},
                         headers=headers, timeout=180,
                     )
                     _elapsed = _time.time() - _t0
@@ -11089,7 +11101,8 @@ def _execute_cases_worker(task_id, user_id=None, slot_type=None):
                         headers["X-CLI-Token"] = CLI_TOKEN
                     resp = req.post(
                         "http://127.0.0.1:8080/api/test/chat",
-                        json={"persona_id": persona_id, "message": msg, "extract_facts": True},
+                        json={"persona_id": persona_id, "message": msg, "extract_facts": True,
+                              "aivs_env": pipi_api.get_aivs_env()},
                         headers=headers,
                         timeout=180
                     )
