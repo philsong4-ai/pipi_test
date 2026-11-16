@@ -12725,6 +12725,9 @@ def _stress_worker(task_id, user_id, resume=False):
         import traceback
         traceback.print_exc()
         _stress_update(task_id, status="failed", error_message=str(e)[:500])
+    finally:
+        # 恢复全局默认,避免线程池复用时残留压测 env 影响后续请求
+        pipi_api.set_aivs_env(None)
 
 
 def _stress_update(task_id, status="running", progress=None, result=None, error_message=None):
