@@ -396,6 +396,11 @@ body{background:#f5f5f7;color:#1d1d1f}
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
       <label style="font-size:13px;color:#86868b">device_id:</label>
       <input id="fixed-task-device" placeholder="persona_id（如 auto_xxx）" style="padding:6px 10px;border:1px solid #d2d2d7;border-radius:6px;font-size:13px;min-width:240px">
+      <label style="font-size:13px;color:#86868b">环境:</label>
+      <select id="fixed-task-env" style="padding:6px 8px;font-size:12px;border:1px solid #d2d2d7;border-radius:4px">
+        <option value="pd" selected>pd</option>
+        <option value="pv">pv</option>
+      </select>
       <button class="btn btn-primary" onclick="startFixedTask()" style="background:#0071e3;border-color:#0071e3">① 创建任务</button>
       <button class="btn btn-primary" onclick="executeFixedTask()" style="background:#ff9500;border-color:#ff9500">② 执行</button>
       <button class="btn btn-primary" onclick="evaluateFixedTask()" style="background:#af52c4;border-color:#af52c4">③ 评测</button>
@@ -483,6 +488,15 @@ body{background:#f5f5f7;color:#1d1d1f}
             <select id="exec-endpoint" style="width:100%;padding:6px 8px;font-size:12px;border:1px solid #d2d2d7;border-radius:4px">
             </select>
           </div>
+          <div class="form-group" style="margin-bottom:0">
+            <label>AIVS 环境</label>
+            <select id="exec-aivs-env" style="width:100%;padding:6px 8px;font-size:12px;border:1px solid #d2d2d7;border-radius:4px">
+              <option value="pd" selected>pd (production)</option>
+              <option value="pv">pv (preview)</option>
+              <option value="staging">staging</option>
+              <option value="p4t">p4t</option>
+            </select>
+          </div>
         </div>
         <div class="form-group" style="margin-bottom:10px">
           <label>测试维度 <button type="button" class="btn btn-sm btn-secondary" onclick="toggleExecDimensions(true)" style="margin-left:8px;padding:2px 6px;font-size:10px">全选</button> <button type="button" class="btn btn-sm btn-secondary" onclick="toggleExecDimensions(false)" style="padding:2px 6px;font-size:10px">全不选</button></label>
@@ -519,6 +533,11 @@ body{background:#f5f5f7;color:#1d1d1f}
               <option value="failed">失败</option>
             </select>
             <button class="btn btn-sm btn-secondary" onclick="loadTestTasksV2()">刷新</button>
+            <select id="summary-env-filter" style="padding:4px 8px;font-size:12px;border:1px solid #d2d2d7;border-radius:4px" title="汇总报告环境过滤">
+              <option value="">汇总: 全部环境</option>
+              <option value="pv">汇总: 仅 pv</option>
+              <option value="pd">汇总: 仅 pd</option>
+            </select>
             <button class="btn btn-sm btn-primary" onclick="viewStandbySummaryReport()">汇总报告</button>
           </div>
         </div>
@@ -534,6 +553,7 @@ body{background:#f5f5f7;color:#1d1d1f}
           <span style="font-size:14px;font-weight:500">任务详情:</span>
           <span id="detail-task-name" style="font-size:14px;margin-left:8px">-</span>
           <span id="detail-task-status" style="margin-left:12px;font-size:12px">-</span>
+          <span id="detail-task-env" style="margin-left:12px;font-size:12px;color:#86868b"></span>
         </div>
         <div style="display:flex;gap:8px">
           <button class="btn btn-sm" id="tab-exec-result" onclick="switchDetailTab('exec')" style="background:#0071e3;color:#fff">执行结果</button>
@@ -3627,7 +3647,9 @@ function startFixedTask() {
   var caseIds = getSelectedFixedCases();
   var deviceId = document.getElementById('fixed-task-device').value.trim();
   if (!deviceId) { _fixedToast('请输入 device_id'); return; }
-  var body = {device_id: deviceId};
+  var envRaw = (document.getElementById('fixed-task-env') || {}).value || 'pd';
+  var envMap = {pv:'preview', pd:'production'};
+  var body = {device_id: deviceId, aivs_env: envMap[envRaw] || 'production'};
   if (caseIds.length) body.case_ids = caseIds;
   fetch('/api/fixed_tasks', {method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify(body)})
@@ -5724,6 +5746,16 @@ function selectTask(taskId, taskName, taskStatus) {
   currentSelectedTaskId = taskId;
   document.getElementById('task-detail-area').style.display = 'block';
   document.getElementById('detail-task-name').textContent = taskName || '未命名';
+  // 拉 task 详情读 aivs_env 显示在标题旁
+  fetch('/api/test_tasks/' + taskId).then(function(r){return r.json();}).then(function(t){
+    var envSpan = document.getElementById('detail-task-env');
+    if (!envSpan) return;
+    var env = t && t.aivs_env;
+    if (env === 'preview') envSpan.textContent = '环境: pv';
+    else if (env === 'production') envSpan.textContent = '环境: pd';
+    else if (env) envSpan.textContent = '环境: ' + env;
+    else envSpan.textContent = '环境: -';
+  }).catch(function(){});
 
   var statusText = {
     'pending': '<span style="color:#86868b">待执行</span>',
@@ -6490,6 +6522,9 @@ function createTestTask() {
 
   // 先获取 persona 详情，取真正的 device_id
   var targetApi = document.getElementById('exec-endpoint').value || 'pipi';
+  var envRaw = (document.getElementById('exec-aivs-env') || {}).value || 'pd';
+  var envMap = {pv:'preview', pd:'production', staging:'staging', p4t:'p4t'};
+  var aivsEnv = envMap[envRaw] || 'production';
   fetch('/api/personas/' + personaId)
     .then(r => r.json())
     .then(persona => {
@@ -6499,7 +6534,8 @@ function createTestTask() {
         device_id: persona.device_id || personaId,
         dimension_codes: dims,
         priorities: priorities,
-        target_api: targetApi
+        target_api: targetApi,
+        aivs_env: aivsEnv
       };
       return fetch('/api/test_tasks', {
         method: 'POST',
@@ -6722,10 +6758,14 @@ function viewStandbySummaryReport() {
   var limit = prompt('统计最近多少条已评分用例？', '600');
   if (limit === null) return;
   limit = parseInt(limit) || 600;
-  var w = window.open('/api/standby_report_summary?limit=' + limit + '&format=html', '_blank');
+  var envSel = document.getElementById('summary-env-filter');
+  var envVal = envSel ? envSel.value : '';
+  var envParam = envVal ? ('&aivs_env=' + encodeURIComponent(envVal)) : '';
+  var envLabel = envVal ? (' [' + envVal.toUpperCase() + ']') : '';
+  var w = window.open('/api/standby_report_summary?limit=' + limit + envParam + '&format=html', '_blank');
   // 同时触发 Excel 下载
   setTimeout(function(){
-    window.location.href = '/api/standby_report_summary_excel?limit=' + limit;
+    window.location.href = '/api/standby_report_summary_excel?limit=' + limit + envParam;
   }, 800);
 }
 

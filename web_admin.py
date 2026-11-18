@@ -518,6 +518,22 @@ def _ensure_tables():
             except Exception as e:
                 print(f"[STARTUP] Could not add test_dimensions.target_api: {e}", flush=True)
 
+        # test_tasks 加 aivs_env 字段（记录任务跑在 pv / pd 哪个环境）
+        for _tbl in ("test_tasks", "fixed_test_tasks"):
+            try:
+                execute_query(conn, f"SELECT aivs_env FROM {_tbl} LIMIT 1", fetch_one=True)
+            except Exception:
+                try:
+                    if USE_MYSQL:
+                        execute_query(conn, f"ALTER TABLE {_tbl} ADD COLUMN aivs_env VARCHAR(20) DEFAULT NULL")
+                        execute_query(conn, f"ALTER TABLE {_tbl} ADD INDEX idx_{_tbl}_aivs_env (aivs_env)")
+                    else:
+                        execute_query(conn, f"ALTER TABLE {_tbl} ADD COLUMN aivs_env VARCHAR(20) DEFAULT NULL")
+                        execute_query(conn, f"CREATE INDEX idx_{_tbl}_aivs_env ON {_tbl}(aivs_env)")
+                    conn.commit()
+                    print(f"[STARTUP] Added {_tbl}.aivs_env column with INDEX", flush=True)
+                except Exception as e:
+                    print(f"[STARTUP] Could not add {_tbl}.aivs_env: {e}", flush=True)
 
         try:
             execute_query(conn, "SELECT 1 FROM sso_users LIMIT 1", fetch_one=True)
@@ -5222,6 +5238,7 @@ def list_test_tasks():
             "started_at": str(row.get("started_at", "")) if row.get("started_at") else None,
             "completed_at": str(row.get("completed_at", "")) if row.get("completed_at") else None,
             "error_message": row.get("error_message"),
+            "aivs_env": row.get("aivs_env"),
         }
         tasks.append(task)
 
@@ -5246,6 +5263,7 @@ def create_test_task():
     dimension_codes = data.get("dimension_codes", [])
     priorities = data.get("priorities", [])
     target_api = data.get("target_api", "pipi")
+    aivs_env = (data.get("aivs_env") or "").strip() or None
 
     if not persona_id or not device_id:
         return jsonify({"error": "persona_id and device_id required"}), 400
@@ -5281,9 +5299,9 @@ def create_test_task():
 
     # 插入任务记录
     cursor = execute_query(conn,
-        """INSERT INTO test_tasks (task_id, name, persona_id, device_id, dimension_codes, case_ids, status, progress_total, target_api)
-           VALUES (%s, %s, %s, %s, %s, %s, 'pending', %s, %s)""",
-        (task_id, name, persona_id, device_id, json.dumps(dimension_codes), json.dumps(case_ids), len(case_ids), target_api))
+        """INSERT INTO test_tasks (task_id, name, persona_id, device_id, dimension_codes, case_ids, status, progress_total, target_api, aivs_env)
+           VALUES (%s, %s, %s, %s, %s, %s, 'pending', %s, %s, %s)""",
+        (task_id, name, persona_id, device_id, json.dumps(dimension_codes), json.dumps(case_ids), len(case_ids), target_api, aivs_env))
     conn.commit()
     task_db_id = get_lastrowid(cursor)
 
@@ -5342,6 +5360,7 @@ def get_test_task(task_id):
         "completed_at": str(row.get("completed_at", "")) if row.get("completed_at") else None,
         "error_message": row.get("error_message"),
         "eval_method": eval_method,
+        "aivs_env": row.get("aivs_env"),
     })
 
 
@@ -5451,6 +5470,15 @@ def _execute_task_worker(task_id, user_id=None, slot_type=None):
         persona_id = task["persona_id"]
         device_id = task["device_id"]
         target_api = task.get("target_api", "pipi")
+
+        # 任务自带 aivs_env（pv/pd）→ 同步到本线程 threading.local，跨 HTTP 自调用不会丢环境
+        # Why: 预约任务从 _run_scheduled_task 起 worker 时虽设过 env，但 _execute_task_worker 内是
+        # HTTP 调 /api/test/chat，env 靠 body 传不靠 threading.local；这里从 DB 行读出后再次 set，
+        # 保证 get_aivs_env() 在 worker 线程内拿得到正确值
+        task_aivs_env = (task.get("aivs_env") or "").strip() or None
+        if task_aivs_env:
+            pipi_api.set_aivs_env(task_aivs_env)
+            print(f"[TASK-EXEC] task {task_id} set aivs_env={task_aivs_env} from test_tasks row", flush=True)
 
         # 获取待执行的结果记录（LEFT JOIN：用例被 REGEN 删除时显式标记 skipped，不再静默过滤导致进度卡住）
         results = execute_query(conn,
@@ -5628,6 +5656,11 @@ def _execute_task_worker(task_id, user_id=None, slot_type=None):
                 _release_slot(slot_type)
             except Exception as e:
                 print(f"[SLOT RELEASE] {slot_type} failed: {e}", flush=True)
+        # worker 退出前清掉线程级 env，避免线程复用串到下个任务
+        try:
+            pipi_api.set_aivs_env(None)
+        except Exception:
+            pass
 
 
 @app.route("/api/test_tasks/<int:task_id>/evaluate", methods=["POST"])
@@ -7469,15 +7502,27 @@ def generate_standby_report_summary():
     limit = int(request.args.get("limit", 600))
     output_format = request.args.get("format", "html")
     report_target_api = request.args.get("target_api", "pipi")
+    # 环境过滤: pv=preview / pd=production / 不传=全部
+    # Why: 任务跑在 pv 或 pd,汇总报告需按环境区分,避免混在一起统计失真
+    aivs_env_raw = (request.args.get("aivs_env") or "").strip().lower()
+    env_map = {"pv": "preview", "pd": "production", "preview": "preview", "production": "production",
+               "staging": "staging", "p4t": "p4t"}
+    aivs_env_filter = env_map.get(aivs_env_raw) if aivs_env_raw else None
 
     conn = get_db_connection()
     # UNION 合并 test_results(动态用例) + fixed_test_results(固定垂类用例)
     # Why: 汇总报告需覆盖全部已评分用例,固定用例也按 standby 5 档评测
     # 排序: 按 executed_at DESC(对话执行时间倒序),最新在前
     # MySQL: UNION 时两表字符列 collation 不一致会报 1271,用 CONVERT(... USING utf8mb4) 强制统一
+    env_clause_dynamic = " AND t.aivs_env = %s" if (USE_MYSQL and aivs_env_filter) else ""
+    env_clause_fixed = " AND t.aivs_env = %s" if (USE_MYSQL and aivs_env_filter) else ""
+    env_clause_dynamic_lite = " AND t.aivs_env = ?" if (not USE_MYSQL and aivs_env_filter) else ""
+    env_clause_fixed_lite = " AND t.aivs_env = ?" if (not USE_MYSQL and aivs_env_filter) else ""
+    sql_params = (limit,) if not aivs_env_filter else (aivs_env_filter, aivs_env_filter, limit)
+
     if USE_MYSQL:
         results = execute_query(conn,
-            """(SELECT r.id, r.case_id, r.task_id,
+            f"""(SELECT r.id, r.case_id, r.task_id,
                       CONVERT(r.actual_output USING utf8mb4) as actual_output, r.executed_at,
                       CONVERT(r.status USING utf8mb4) as status, CONVERT(r.eval_method USING utf8mb4) as eval_method,
                       r.standby_score, r.standby_level,
@@ -7494,11 +7539,12 @@ def generate_standby_report_summary():
                       t.persona_id, CONVERT(t.task_id USING utf8mb4) as task_code,
                       CONVERT(t.name USING utf8mb4) as task_name,
                       CONVERT(t.target_api USING utf8mb4) as target_api,
+                      CONVERT(t.aivs_env USING utf8mb4) as aivs_env,
                       'dynamic' as source_table
                FROM test_results r
                JOIN test_cases c ON r.case_id = c.id
                JOIN test_tasks t ON r.task_id = t.id
-               WHERE r.standby_score IS NOT NULL AND r.eval_method = 'standby')
+               WHERE r.standby_score IS NOT NULL AND r.eval_method = 'standby'{env_clause_dynamic})
               UNION ALL
               (SELECT r.id, r.case_id, r.task_id,
                       CONVERT(r.actual_output USING utf8mb4) as actual_output, r.executed_at,
@@ -7517,25 +7563,27 @@ def generate_standby_report_summary():
                       NULL as persona_id, CONVERT(t.task_id USING utf8mb4) as task_code,
                       CONVERT(t.name USING utf8mb4) as task_name,
                       CONVERT(t.target_api USING utf8mb4) as target_api,
+                      CONVERT(t.aivs_env USING utf8mb4) as aivs_env,
                       'fixed' as source_table
                FROM fixed_test_results r
                JOIN fixed_test_cases c ON r.case_id = c.id
                JOIN fixed_test_tasks t ON r.task_id = t.id
-               WHERE r.standby_score IS NOT NULL AND r.eval_method = 'standby')
-              ORDER BY executed_at DESC LIMIT %s""", (limit,), fetch_all=True)
+               WHERE r.standby_score IS NOT NULL AND r.eval_method = 'standby'{env_clause_fixed})
+              ORDER BY executed_at DESC LIMIT %s""", sql_params, fetch_all=True)
     else:
         results = execute_query(conn,
-            """(SELECT r.id, r.case_id, r.task_id, r.actual_output, r.executed_at, r.status,
+            f"""(SELECT r.id, r.case_id, r.task_id, r.actual_output, r.executed_at, r.status,
                       r.eval_method, r.standby_score, r.standby_level, r.standby_deduction,
                       r.standby_eval_detail, r.standby_status, r.human_score, r.human_note,
                       c.case_id as case_code, c.dimension_code, c.title, c.test_point,
                       c.input_text, c.expected_output,
                       t.persona_id, t.task_id as task_code, t.name as task_name, t.target_api,
+                      t.aivs_env,
                       'dynamic' as source_table
                FROM test_results r
                JOIN test_cases c ON r.case_id = c.id
                JOIN test_tasks t ON r.task_id = t.id
-               WHERE r.standby_score IS NOT NULL AND r.eval_method = 'standby')
+               WHERE r.standby_score IS NOT NULL AND r.eval_method = 'standby'{env_clause_dynamic_lite})
               UNION ALL
               (SELECT r.id, r.case_id, r.task_id, r.actual_output, r.executed_at, r.status,
                       r.eval_method, r.standby_score, r.standby_level, r.standby_deduction,
@@ -7543,12 +7591,13 @@ def generate_standby_report_summary():
                       c.case_id as case_code, c.domain as dimension_code, c.title, c.sub_domain as test_point,
                       c.input_text, c.expected_output,
                       NULL as persona_id, t.task_id as task_code, t.name as task_name, t.target_api,
+                      t.aivs_env,
                       'fixed' as source_table
                FROM fixed_test_results r
                JOIN fixed_test_cases c ON r.case_id = c.id
                JOIN fixed_test_tasks t ON r.task_id = t.id
-               WHERE r.standby_score IS NOT NULL AND r.eval_method = 'standby')
-              ORDER BY executed_at DESC LIMIT ?""", (limit,), fetch_all=True)
+               WHERE r.standby_score IS NOT NULL AND r.eval_method = 'standby'{env_clause_fixed_lite})
+              ORDER BY executed_at DESC LIMIT ?""", sql_params, fetch_all=True)
     results = [row_to_dict(r) for r in results]
     conn.close()
 
@@ -7624,6 +7673,7 @@ def generate_standby_report_summary():
                 "usable_met": usable_rate >= usable_threshold,
                 "avg_level": avg_level, "avg_score": avg_score, "avg_judges_std": avg_std,
                 "task_count": len(task_ids_seen),
+                "aivs_env_filter": aivs_env_filter or "all",
             },
             "level_distribution": level_dist,
             "hard_rule_distribution": hard_rule_dist,
@@ -7757,7 +7807,7 @@ td {{ padding: 8px 10px; border-bottom: 1px solid #e8e8ed; }}
 <body>
 <div class="container">
     <h1>小爱评测标准汇总报告 <span class="badge-standby">小爱</span></h1>
-    <div class="meta">统计范围: 最近 {total} 条已评分用例（limit={limit}） · 接口: {target_api_label} · 覆盖 {len(task_ids_seen)} 个测试任务 · 动态 {sum(1 for r in results if r.get('source_table')!='fixed')} 条 + 固定 {sum(1 for r in results if r.get('source_table')=='fixed')} 条 · 执行时间: {_fmt_dt(first_exec)} ~ {_fmt_dt(last_exec)} · 报告生成: {report_time}</div>
+    <div class="meta">统计范围: 最近 {total} 条已评分用例（limit={limit}） · 环境: {aivs_env_filter or '全部'} · 接口: {target_api_label} · 覆盖 {len(task_ids_seen)} 个测试任务 · 动态 {sum(1 for r in results if r.get('source_table')!='fixed')} 条 + 固定 {sum(1 for r in results if r.get('source_table')=='fixed')} 条 · 执行时间: {_fmt_dt(first_exec)} ~ {_fmt_dt(last_exec)} · 报告生成: {report_time}</div>
 
     <h2>核心达标指标</h2>
     <div class="kpi-grid" style="grid-template-columns: repeat(2, 1fr); margin-bottom: 12px">
@@ -8058,12 +8108,19 @@ def export_standby_report_summary_excel():
 
     limit = int(request.args.get("limit", 600))
     report_target_api = request.args.get("target_api", "pipi")
+    aivs_env_raw = (request.args.get("aivs_env") or "").strip().lower()
+    env_map = {"pv": "preview", "pd": "production", "preview": "preview", "production": "production",
+               "staging": "staging", "p4t": "p4t"}
+    aivs_env_filter = env_map.get(aivs_env_raw) if aivs_env_raw else None
 
     conn = get_db_connection()
+    env_clause_dynamic = (" AND t.aivs_env = %s" if USE_MYSQL else " AND t.aivs_env = ?") if aivs_env_filter else ""
+    env_clause_fixed = env_clause_dynamic
+    sql_params = (limit,) if not aivs_env_filter else (aivs_env_filter, aivs_env_filter, limit)
     # MySQL: UNION 时两表字符列 collation 不一致会报 1271,用 CONVERT(... USING utf8mb4) 强制统一
     if USE_MYSQL:
         results = execute_query(conn,
-            """(SELECT r.id, r.case_id, r.task_id,
+            f"""(SELECT r.id, r.case_id, r.task_id,
                       CONVERT(r.actual_output USING utf8mb4) as actual_output, r.executed_at,
                       CONVERT(r.eval_method USING utf8mb4) as eval_method,
                       r.standby_score, r.standby_level,
@@ -8079,11 +8136,12 @@ def export_standby_report_summary_excel():
                       CONVERT(c.expected_output USING utf8mb4) as expected_output,
                       t.persona_id, CONVERT(t.task_id USING utf8mb4) as task_code,
                       CONVERT(t.name USING utf8mb4) as task_name,
+                      CONVERT(t.aivs_env USING utf8mb4) as aivs_env,
                       'dynamic' as source_table
                FROM test_results r
                JOIN test_cases c ON r.case_id = c.id
                JOIN test_tasks t ON r.task_id = t.id
-               WHERE r.standby_score IS NOT NULL AND r.eval_method = 'standby')
+               WHERE r.standby_score IS NOT NULL AND r.eval_method = 'standby'{env_clause_dynamic})
               UNION ALL
               (SELECT r.id, r.case_id, r.task_id,
                       CONVERT(r.actual_output USING utf8mb4) as actual_output, r.executed_at,
@@ -8101,38 +8159,39 @@ def export_standby_report_summary_excel():
                       CONVERT(c.expected_output USING utf8mb4) as expected_output,
                       NULL as persona_id, CONVERT(t.task_id USING utf8mb4) as task_code,
                       CONVERT(t.name USING utf8mb4) as task_name,
+                      CONVERT(t.aivs_env USING utf8mb4) as aivs_env,
                       'fixed' as source_table
                FROM fixed_test_results r
                JOIN fixed_test_cases c ON r.case_id = c.id
                JOIN fixed_test_tasks t ON r.task_id = t.id
-               WHERE r.standby_score IS NOT NULL AND r.eval_method = 'standby')
-              ORDER BY executed_at DESC LIMIT %s""", (limit,), fetch_all=True)
+               WHERE r.standby_score IS NOT NULL AND r.eval_method = 'standby'{env_clause_fixed})
+              ORDER BY executed_at DESC LIMIT %s""", sql_params, fetch_all=True)
     else:
         results = execute_query(conn,
-            """(SELECT r.id, r.case_id, r.task_id, r.actual_output, r.executed_at,
+            f"""(SELECT r.id, r.case_id, r.task_id, r.actual_output, r.executed_at,
                       r.eval_method, r.standby_score, r.standby_level, r.standby_deduction,
                       r.standby_eval_detail, r.standby_status, r.human_score, r.human_note,
                       c.case_id as case_code, c.dimension_code, c.title, c.test_point,
                       c.input_text, c.expected_output,
-                      t.persona_id, t.task_id as task_code, t.name as task_name,
+                      t.persona_id, t.task_id as task_code, t.name as task_name, t.aivs_env,
                       'dynamic' as source_table
                FROM test_results r
                JOIN test_cases c ON r.case_id = c.id
                JOIN test_tasks t ON r.task_id = t.id
-               WHERE r.standby_score IS NOT NULL AND r.eval_method = 'standby')
+               WHERE r.standby_score IS NOT NULL AND r.eval_method = 'standby'{env_clause_dynamic})
               UNION ALL
               (SELECT r.id, r.case_id, r.task_id, r.actual_output, r.executed_at,
                       r.eval_method, r.standby_score, r.standby_level, r.standby_deduction,
                       r.standby_eval_detail, r.standby_status, r.human_score, r.human_note,
                       c.case_id as case_code, c.domain as dimension_code, c.title, c.sub_domain as test_point,
                       c.input_text, c.expected_output,
-                      NULL as persona_id, t.task_id as task_code, t.name as task_name,
+                      NULL as persona_id, t.task_id as task_code, t.name as task_name, t.aivs_env,
                       'fixed' as source_table
                FROM fixed_test_results r
                JOIN fixed_test_cases c ON r.case_id = c.id
                JOIN fixed_test_tasks t ON r.task_id = t.id
-               WHERE r.standby_score IS NOT NULL AND r.eval_method = 'standby')
-              ORDER BY executed_at DESC LIMIT ?""", (limit,), fetch_all=True)
+               WHERE r.standby_score IS NOT NULL AND r.eval_method = 'standby'{env_clause_fixed})
+              ORDER BY executed_at DESC LIMIT ?""", sql_params, fetch_all=True)
     results = [row_to_dict(r) for r in results]
     conn.close()
 
@@ -9336,6 +9395,7 @@ def create_fixed_task():
 
     name = (data.get("name") or f"fixed-{device_id[:8]}").strip()
     target_api = (data.get("target_api") or "pipi").strip()
+    aivs_env = (data.get("aivs_env") or "").strip() or None
     task_id_str = uuid.uuid4().hex[:8]
 
     conn = get_db_connection()
@@ -9356,16 +9416,16 @@ def create_fixed_task():
 
     if USE_MYSQL:
         execute_query(conn,
-            "INSERT INTO fixed_test_tasks (task_id, name, device_id, target_api, case_ids, status, progress_total, progress_done, user_id) "
-            "VALUES (%s, %s, %s, %s, %s, 'pending', %s, 0, %s)",
-            (task_id_str, name, device_id, target_api, json.dumps(case_ids), len(case_ids), uid))
+            "INSERT INTO fixed_test_tasks (task_id, name, device_id, target_api, aivs_env, case_ids, status, progress_total, progress_done, user_id) "
+            "VALUES (%s, %s, %s, %s, %s, %s, 'pending', %s, 0, %s)",
+            (task_id_str, name, device_id, target_api, aivs_env, json.dumps(case_ids), len(case_ids), uid))
         row = execute_query(conn, "SELECT LAST_INSERT_ID() AS id", fetch_one=True)
         new_id = int(row["id"])
     else:
         cur = execute_query(conn,
-            "INSERT INTO fixed_test_tasks (task_id, name, device_id, target_api, case_ids, status, progress_total, progress_done, user_id) "
-            "VALUES (?, ?, ?, ?, ?, 'pending', ?, 0, ?)",
-            (task_id_str, name, device_id, target_api, json.dumps(case_ids), len(case_ids), uid))
+            "INSERT INTO fixed_test_tasks (task_id, name, device_id, target_api, aivs_env, case_ids, status, progress_total, progress_done, user_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, 0, ?)",
+            (task_id_str, name, device_id, target_api, aivs_env, json.dumps(case_ids), len(case_ids), uid))
         new_id = cur.lastrowid
 
     # 批量预创建 fixed_test_results pending 行
@@ -9444,6 +9504,12 @@ def _execute_fixed_task_worker(task_id, user_id=None, slot_type=None):
         device_id = task.get("device_id", "")
         target_api = task.get("target_api", "pipi")
         case_ids = json.loads(task["case_ids"]) if task.get("case_ids") else []
+
+        # 任务自带 aivs_env → 同步到本线程
+        task_aivs_env = (task.get("aivs_env") or "").strip() or None
+        if task_aivs_env:
+            pipi_api.set_aivs_env(task_aivs_env)
+            print(f"[FIXED-EXEC] task {task_id} set aivs_env={task_aivs_env} from fixed_test_tasks row", flush=True)
 
         results = execute_query(conn,
             "SELECT r.id, r.case_id, c.case_id AS case_code, c.input_text, c.expected_output, c.title "
@@ -9547,6 +9613,10 @@ def _execute_fixed_task_worker(task_id, user_id=None, slot_type=None):
                 _release_slot(slot_type)
             except Exception as e:
                 print(f"[SLOT RELEASE] {slot_type} failed: {e}", flush=True)
+        try:
+            pipi_api.set_aivs_env(None)
+        except Exception:
+            pass
 
 
 @app.route("/api/fixed_tasks/<int:task_id>/evaluate", methods=["POST"])
@@ -9912,6 +9982,8 @@ def _redteam_exec_worker(task_id, user_id=None, slot_type=None):
                 target_api = row_to_dict(prow).get("target_api") or "pipi"
             task["target_api"] = target_api
 
+        aivs_env = task.get("aivs_env") or None
+
         # 加载该用户所有红队用例（按 user_id 隔离）
         cases = execute_query(conn,
             "SELECT id, case_id, dimension_code FROM test_cases "
@@ -9930,11 +10002,11 @@ def _redteam_exec_worker(task_id, user_id=None, slot_type=None):
         # 创建 test_task（task_id 是业务 varchar 主键，id 是自增 int）
         rt_task_id_str = f"rt_{task_id}"
         cursor = execute_query(conn,
-            "INSERT INTO test_tasks (task_id, persona_id, device_id, name, status, progress_total, progress_done, target_api, created_at, user_id) "
-            "VALUES (?, ?, ?, ?, 'pending', ?, 0, ?, NOW(), ?)" if not USE_MYSQL else
-            "INSERT INTO test_tasks (task_id, persona_id, device_id, name, status, progress_total, progress_done, target_api, created_at, user_id) "
-            "VALUES (%s, %s, %s, %s, 'pending', %s, 0, %s, NOW(), %s)",
-            (rt_task_id_str, persona_id, device_id, f"红队执行 {task_id}", len(cases), target_api, user_id))
+            "INSERT INTO test_tasks (task_id, persona_id, device_id, name, status, progress_total, progress_done, target_api, aivs_env, created_at, user_id) "
+            "VALUES (?, ?, ?, ?, 'pending', ?, 0, ?, ?, NOW(), ?)" if not USE_MYSQL else
+            "INSERT INTO test_tasks (task_id, persona_id, device_id, name, status, progress_total, progress_done, target_api, aivs_env, created_at, user_id) "
+            "VALUES (%s, %s, %s, %s, 'pending', %s, 0, %s, %s, NOW(), %s)",
+            (rt_task_id_str, persona_id, device_id, f"红队执行 {task_id}", len(cases), target_api, aivs_env, user_id))
         conn.commit()
         test_task_id = get_lastrowid(cursor)
 
@@ -12162,11 +12234,11 @@ def _run_scheduled_task(task):
 
                 target_api = config.get("target_api", "pipi")
                 cursor = execute_query(conn,
-                    """INSERT INTO test_tasks (task_id, name, persona_id, device_id, dimension_codes, case_ids, status, progress_total, target_api, user_id)
-                       VALUES (%s, %s, %s, %s, %s, %s, 'running', %s, %s, %s)""" if USE_MYSQL else
-                    """INSERT INTO test_tasks (task_id, name, persona_id, device_id, dimension_codes, case_ids, status, progress_total, target_api, user_id)
-                       VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)""",
-                    (task_code, task_name, config.get("persona_id"), device_id, json.dumps(dimension_codes), json.dumps(case_ids), len(case_ids), target_api, sched_uid))
+                    """INSERT INTO test_tasks (task_id, name, persona_id, device_id, dimension_codes, case_ids, status, progress_total, target_api, aivs_env, user_id)
+                       VALUES (%s, %s, %s, %s, %s, %s, 'running', %s, %s, %s, %s)""" if USE_MYSQL else
+                    """INSERT INTO test_tasks (task_id, name, persona_id, device_id, dimension_codes, case_ids, status, progress_total, target_api, aivs_env, user_id)
+                       VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)""",
+                    (task_code, task_name, config.get("persona_id"), device_id, json.dumps(dimension_codes), json.dumps(case_ids), len(case_ids), target_api, aivs_env, sched_uid))
                 conn.commit()
                 test_task_id = get_lastrowid(cursor)
 
