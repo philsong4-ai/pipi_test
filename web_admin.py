@@ -981,6 +981,24 @@ def _ensure_tables():
             except Exception as e:
                 print(f"[STARTUP] Could not add topic to user_facts: {e}", flush=True)
 
+        # user_facts.aspect 列(观察维度:event/behavior/attitude/preference/trait)
+        # Why: 同一实体多个独立事实(如妈妈催婚/站队/寄特产)需要按 aspect 区分,
+        # 否则 DEDUP 把同 (cat,key,entity) 的多条事实互相覆盖
+        try:
+            execute_query(conn, "SELECT aspect FROM user_facts LIMIT 1", fetch_one=True)
+        except:
+            try:
+                if USE_MYSQL:
+                    execute_query(conn, "ALTER TABLE user_facts ADD COLUMN aspect VARCHAR(20) DEFAULT NULL")
+                    execute_query(conn, "ALTER TABLE user_facts ADD INDEX idx_user_facts_aspect (aspect)")
+                else:
+                    execute_query(conn, "ALTER TABLE user_facts ADD COLUMN aspect VARCHAR(20) DEFAULT NULL")
+                    execute_query(conn, "CREATE INDEX idx_user_facts_aspect ON user_facts(aspect)")
+                conn.commit()
+                print("[STARTUP] Added user_facts.aspect column with INDEX", flush=True)
+            except Exception as e:
+                print(f"[STARTUP] Could not add user_facts.aspect: {e}", flush=True)
+
         conn.close()
         _initialized = True
         print(f"[DB] Using {'MySQL' if USE_MYSQL else 'SQLite'}", flush=True)
@@ -3366,52 +3384,60 @@ def _create_fact(data, user_id=None):
     entity_name = data.get("entity_name", "")
     # topic: 语义聚类标签(由 fact_extraction LLM 生成,或前端手动选择)
     topic = (data.get("topic") or "").strip().lower()
+    # aspect: 观察维度(event/behavior/attitude/preference/trait)
+    # Why: 同一实体多个独立事实(如妈妈催婚/站队/寄特产)按 aspect 区分,DEDUP 联合键加 aspect
+    aspect = (data.get("aspect") or "").strip().lower()
 
     # ══════════════════════════════════════════════════════════════
     # 混合去重策略：
     # 1. entity_name 不同 → 不覆盖（不同实体独立）
-    # 2. permanent/habitual → 直接覆盖同 (category, key, entity_name)
-    # 3. event (short/medium) → 同一天覆盖，不同天并存
+    # 2. aspect 不同 → 不覆盖（同实体不同观察维度独立,如妈妈的 attitude 和 behavior）
+    # 3. permanent/habitual → 直接覆盖同 (category, key, entity_name, aspect)
+    # 4. event (short/medium) → 同一天覆盖，不同天并存
     # ══════════════════════════════════════════════════════════════
 
     today = time.strftime("%Y-%m-%d")
 
     if fact_type in ("permanent", "habitual"):
-        # permanent/habitual: 覆盖同 (category, key, entity_name)
+        # permanent/habitual: 覆盖同 (category, key, entity_name, aspect)
         existing = execute_query(conn,
-            "SELECT id, fact_value FROM user_facts WHERE persona_id=? AND category=? AND fact_key=? AND COALESCE(entity_name,'')=? AND is_active=1",
-            (persona_id, category, fact_key, entity_name), fetch_all=True)
+            "SELECT id, fact_value FROM user_facts WHERE persona_id=? AND category=? AND fact_key=? AND COALESCE(entity_name,'')=? AND COALESCE(aspect,'')=? AND is_active=1",
+            (persona_id, category, fact_key, entity_name, aspect), fetch_all=True)
         for row in existing:
             if row["fact_value"] != fact_value:
                 execute_query(conn, "UPDATE user_facts SET is_active=0 WHERE id=?", (row["id"],))
-                print(f"[FACT DEDUP] {category}.{fact_key}({entity_name or '-'}): '{row['fact_value'][:30]}' -> '{fact_value[:30]}'")
+                print(f"[FACT DEDUP] {category}.{fact_key}({entity_name or '-'}/{aspect or '-'}): '{row['fact_value'][:30]}' -> '{fact_value[:30]}'")
         has_same = any(row["fact_value"] == fact_value for row in existing)
         if has_same:
             conn.close()
             return
     else:
         # event (short/medium): 同一天内覆盖，不同天并存
+        # 判同天用 DATE(COALESCE(occurred_at, created_at)):occurred_at 优先(LLM 提取的事件日期),
+        # 否则回退 created_at(INSERT 时间),修跨时区/补录误判
         existing = execute_query(conn,
-            "SELECT id, fact_value, DATE(created_at) as created_date FROM user_facts WHERE persona_id=? AND category=? AND fact_key=? AND COALESCE(entity_name,'')=? AND is_active=1",
-            (persona_id, category, fact_key, entity_name), fetch_all=True)
+            "SELECT id, fact_value, DATE(COALESCE(NULLIF(occurred_at,''), created_at)) as event_date FROM user_facts "
+            "WHERE persona_id=? AND category=? AND fact_key=? AND COALESCE(entity_name,'')=? AND COALESCE(aspect,'')=? AND is_active=1",
+            (persona_id, category, fact_key, entity_name, aspect), fetch_all=True)
         for row in existing:
             row = row_to_dict(row) if not isinstance(row, dict) else row
-            created_date = str(row.get("created_date", ""))[:10]
+            event_date = str(row.get("event_date", ""))[:10]
             # 同一天且值不同 → 覆盖
-            if created_date == today and row["fact_value"] != fact_value:
+            if event_date == today and row["fact_value"] != fact_value:
                 execute_query(conn, "UPDATE user_facts SET is_active=0 WHERE id=?", (row["id"],))
-                print(f"[FACT DEDUP TODAY] {category}.{fact_key}: '{row['fact_value'][:30]}' -> '{fact_value[:30]}'")
+                print(f"[FACT DEDUP TODAY] {category}.{fact_key}({entity_name or '-'}/{aspect or '-'}): '{row['fact_value'][:30]}' -> '{fact_value[:30]}'")
             # 同一天且值相同 → 跳过
-            elif created_date == today and row["fact_value"] == fact_value:
+            elif event_date == today and row["fact_value"] == fact_value:
                 conn.close()
                 return
         # 不同天的记录保留，新增当天记录
 
     execute_query(conn,
-        "INSERT INTO user_facts (persona_id, category, fact_key, entity_name, fact_value, fact_type, confidence, occurred_at, emotion_tag, related_fact_ids, source_case, source_session, source_text, memory_level, weight, user_id, topic) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1.0,?,?)",
-        (persona_id, category, fact_key, entity_name, fact_value, fact_type, confidence, occurred_at, emotion_tag, related_fact_ids, source_case, source_session, source_text, memory_level, user_id, topic))
+        "INSERT INTO user_facts (persona_id, category, fact_key, entity_name, fact_value, fact_type, confidence, occurred_at, emotion_tag, related_fact_ids, source_case, source_session, source_text, memory_level, weight, user_id, topic, aspect) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1.0,?,?,?)",
+        (persona_id, category, fact_key, entity_name, fact_value, fact_type, confidence, occurred_at, emotion_tag, related_fact_ids, source_case, source_session, source_text, memory_level, user_id, topic, aspect))
     entity_tag = f"[{entity_name}]" if entity_name else ""
-    print(f"[FACT INSERT] {category}.{fact_key}{entity_tag}({fact_type}) = {fact_value[:50]}")
+    aspect_tag = f"/{aspect}" if aspect else ""
+    print(f"[FACT INSERT] {category}.{fact_key}{entity_tag}({fact_type}{aspect_tag}) = {fact_value[:50]}")
 
     # 同步更新 personas 表（如果字段匹配映射，且为 permanent 类型）
     # user_id 过滤通过子查询反查（worker 无 request context，不能调 _current_uid）

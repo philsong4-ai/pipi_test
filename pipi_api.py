@@ -1800,6 +1800,8 @@ def check_memory_objective(reply_text: str, user_facts: List[Dict] = None, user_
     reply_n = norm(reply_text)
 
     # chat 模式：只检查与当前 user_message 相关的事实，避免惩罚未提及无关事实
+    # Why: 不再用 category 英文键做子串匹配(category 是英文,中文消息里不出现,匹配无意义);
+    # 过滤为空时不再 fallback 到全检(否则把无关事实也算"应提及",扣分扩大)
     relevant_facts = user_facts
     if user_message:
         msg_n = norm(user_message)
@@ -1809,9 +1811,7 @@ def check_memory_objective(reply_text: str, user_facts: List[Dict] = None, user_
                 matched.append(f)
             elif norm(f.get('entity_name', '')) and norm(f.get('entity_name', '')) in msg_n:
                 matched.append(f)
-            elif str(f.get('category', '')) and str(f.get('category', '')) in msg_n:
-                matched.append(f)
-        relevant_facts = matched if matched else user_facts  # 过滤为空则全检
+        relevant_facts = matched if matched else []
 
     checked = []
     for f in relevant_facts:
@@ -1925,15 +1925,18 @@ def extract_facts_from_message(user_message: str, persona_data: Optional[Dict], 
         print(f"[FACT LLM] model: {used_model} len: {len(text)} error: {error}", flush=True)
         print("[FACT LLM RAW]", repr(text[:200]) if text else "empty", flush=True)
         if not text:
+            print(f"[FACT EXTRACT FAIL] persona={(persona_data or {}).get('id','')} reason=empty_text error={error}", flush=True)
             return []
         match = re.search(r'\[.*\]', text, re.DOTALL)
         if match:
             raw_text = match.group()
             try:
                 facts = json.loads(raw_text)
-            except (json.JSONDecodeError, ValueError):
+            except (json.JSONDecodeError, ValueError) as e:
+                print(f"[FACT EXTRACT FAIL] persona={(persona_data or {}).get('id','')} reason=json_decode err={e} text={text[:200]}", flush=True)
                 return []
             if isinstance(facts, list):
+                valid_aspects = {"event", "behavior", "attitude", "preference", "trait"}
                 validated = []
                 rejected = []
                 valid_topics = set(profile.get("fact_taxonomy", {}).get("valid_topics", []))
@@ -1951,12 +1954,18 @@ def extract_facts_from_message(user_message: str, persona_data: Optional[Dict], 
                     topic = (f.get("topic") or "").strip().lower()
                     if not topic or topic not in valid_topics:
                         topic = "other"
+                    aspect = (f.get("aspect") or "").strip().lower()
+                    if aspect not in valid_aspects:
+                        # aspect 缺失或非法 → 按事件性质回退:event 类默认 event,其余默认 behavior
+                        # Why: 老 prompt 不带 aspect 时也要兼容,避免历史回归测试全 rejected
+                        aspect = "event"
                     validated.append({
                         "category": cat,
                         "fact_key": key,
                         "entity_name": f.get("entity_name", ""),
                         "fact_value": val,
                         "topic": topic,
+                        "aspect": aspect,
                         "occurred_at": f.get("occurred_at", ""),
                         "emotion_tag": f.get("emotion_tag", ""),
                         "related_to": f.get("related_to", []),
@@ -1964,8 +1973,10 @@ def extract_facts_from_message(user_message: str, persona_data: Optional[Dict], 
                 if rejected:
                     print("[FACT REJECTED]", json.dumps(rejected, ensure_ascii=False)[:200])
                 return validated
+        print(f"[FACT EXTRACT FAIL] persona={(persona_data or {}).get('id','')} reason=no_array_match text={text[:200]}", flush=True)
         return []
-    except Exception:
+    except Exception as e:
+        print(f"[FACT EXTRACT FAIL] persona={(persona_data or {}).get('id','')} reason=exception err={e}", flush=True)
         return []
 
 
