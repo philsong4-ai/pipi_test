@@ -1232,7 +1232,11 @@ def auth_me():
 
 @app.route("/")
 def index():
-    return send_file(HTML_PATH)
+    resp = send_file(HTML_PATH)
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    resp.headers["Pragma"] = "no-cache"
+    resp.headers["Expires"] = "0"
+    return resp
 
 
 
