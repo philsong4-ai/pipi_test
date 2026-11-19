@@ -979,11 +979,27 @@ function switchTab(tabName) {
   document.getElementById('panel-' + tabName).classList.add('active');
 }
 
+var _tabLoaded = new Set();
+_tabLoaded.add('personas');  // 默认 tab,页面初始化已加载 loadPersonas()
+function _loadTabData(tabName) {
+  if (_tabLoaded.has(tabName)) return;
+  _tabLoaded.add(tabName);
+  if (tabName === 'fixed-cases') { loadFixedCases(); loadFixedTasks(); }
+  if (tabName === 'stress') { loadStressTaskList(); }
+  if (tabName === 'growth') { refreshGrowthTasks(); }
+  if (tabName === 'eval-stats') { loadEvalStats(); }
+  if (tabName === 'test-report') { if (document.getElementById('report-task')) loadEvalTaskSelect(); }
+  if (tabName === 'scheduled') { loadScheduledTasks(); }
+  if (tabName === 'endpoints') { loadEndpoints(); }
+  if (tabName === 'toy-persona') { loadToyPersonas(); }
+  if (tabName === 'llm') { loadLlmConfig(); }
+  if (tabName === 'test-manage') { loadTestTasksV2(); loadTestPersonas(); loadEndpointOptions('exec-endpoint', 'pipi'); }
+}
+
 document.querySelectorAll('.nav-item').forEach(function(btn) {
   btn.addEventListener('click', function() {
     switchTab(btn.dataset.tab);
-    if (btn.dataset.tab === 'fixed-cases') { loadFixedCases(); loadFixedTasks(); }
-    if (btn.dataset.tab === 'stress') { loadStressTaskList(); }
+    _loadTabData(btn.dataset.tab);
   });
 });
 
@@ -1653,10 +1669,7 @@ function scrollToMsg(msgId) {
 
 function startChatWith(personaId) {
   // 切换到聊天标签
-  document.querySelectorAll('.nav-item').forEach(function(t) { t.classList.remove('active'); });
-  document.querySelectorAll('.panel').forEach(function(p) { p.classList.remove('active'); });
-  document.querySelector('.nav-item[data-tab="chat"]').classList.add('active');
-  document.getElementById('panel-chat').classList.add('active');
+  switchTab('chat');
   // 选择用户
   document.getElementById('chat-user').value = personaId;
   onUserChange();
@@ -2693,37 +2706,6 @@ function showGrowthResult(taskId) {
 function closeGrowthResult() {
   document.getElementById('growth-result-modal').style.display = 'none';
 }
-
-document.querySelectorAll('.nav-item').forEach(function(btn) {
-  btn.addEventListener('click', function() {
-    if (btn.dataset.tab === 'growth') {
-      refreshGrowthTasks();
-    }
-    if (btn.dataset.tab === 'eval-stats') {
-      loadEvalStats();
-    }
-    if (btn.dataset.tab === 'test-report') {
-      if (document.getElementById('report-task')) loadEvalTaskSelect();
-    }
-    if (btn.dataset.tab === 'scheduled') {
-      loadScheduledTasks();
-    }
-    if (btn.dataset.tab === 'endpoints') {
-      loadEndpoints();
-    }
-    if (btn.dataset.tab === 'toy-persona') {
-      loadToyPersonas();
-    }
-    if (btn.dataset.tab === 'llm') {
-      loadLlmConfig();
-    }
-    if (btn.dataset.tab === 'test-manage') {
-      loadTestTasksV2();
-      loadTestPersonas();
-      loadEndpointOptions('exec-endpoint', 'pipi');
-    }
-  });
-});
 
 // ========== 评测统计功能 ==========
 var trendChart = null;
