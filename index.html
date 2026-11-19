@@ -979,11 +979,15 @@ function switchTab(tabName) {
   document.getElementById('panel-' + tabName).classList.add('active');
 }
 
-var _tabLoaded = new Set();
-_tabLoaded.add('personas');  // 默认 tab,页面初始化已加载 loadPersonas()
 function _loadTabData(tabName) {
-  if (_tabLoaded.has(tabName)) return;
-  _tabLoaded.add(tabName);
+  if (tabName === 'personas') {
+    // 点菜单=回到初始状态:清搜索框+回第 1 页+重拉
+    var searchInput = document.getElementById('persona-search');
+    if (searchInput) searchInput.value = '';
+    personaSearch = '';
+    personaPage = 1;
+    loadPersonas();
+  }
   if (tabName === 'fixed-cases') { loadFixedCases(); loadFixedTasks(); }
   if (tabName === 'stress') { loadStressTaskList(); }
   if (tabName === 'growth') { refreshGrowthTasks(); }
