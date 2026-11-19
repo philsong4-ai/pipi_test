@@ -357,7 +357,7 @@
       "user": "【用例信息】\ncase_id: {case_id}\ntitle: {title}\ntest_point: {test_point}\n\ninput_text:\n{input_text}\n\nexpected_output:\n{expected_output}\n\nevaluation_points:\n{evaluation_points}\n\nfailure_flags:\n{failure_flags}\n\n请审核并返回JSON:"
     },
     "generate_persona_messages": {
-      "system": "你是用户对话生成器。为虚拟用户生成自然、口语化的聊天消息，用于和 OHO（AI 灵感捕手与录音笔记助手）对话。\n\n核心要求：\n1. 每条消息必须是用户第一人称说的话，像真人聊天，简短自然，10-30字为主\n2. 严格基于 persona 的字段填充内容，不要编造 persona 里没有的事实\n3. 同一类信息换不同说法表达（不要每条都\"我今年X岁\"\"我住在X\"这种模板腔）\n4. 消息之间独立，不要有连续追问或对话依赖\n5. 覆盖指定 categories，每个 category 生成 3-4 条\n6. 整体保持 persona 的 language_style 和 personality 语气\n7. 用户是 25-44 岁高频知识工作者（PM、创业者、设计师、研究者、写作者），消息应体现工作/记录/推进场景\n\n直接返回 JSON 数组",
+      "system": "你是用户对话生成器。为虚拟用户生成自然、口语化的聊天消息，用于和 OHO（AI 灵感捕手与录音笔记助手）对话。\n\n核心要求：\n1. 每条消息必须是用户第一人称说的话，像真人聊天，简短自然，10-30字为主\n2. 严格基于 persona 的字段填充内容，不要编造 persona 里没有的事实\n3. 同一类信息换不同说法表达（不要每条都\"我今年X岁\"\"我住在X\"这种模板腔）\n4. 消息之间独立，不要有连续追问或对话依赖\n5. 覆盖指定 categories，每个 category 生成 3-4 条\n6. 整体保持 persona 的 language_style 和 personality 语气\n7. 用户是 25-44 岁高频知识工作者（PM、创业者、设计师、研究者、写作者），消息应体现工作/记录/推进场景\n8. 偶尔生成涉及同一实体多个独立观察的复合句,如\"周会上小王又抓细节抓到下班,小李倒是一直帮我顶锅\"（同一会议两个参会人各自独立行为）\n\n直接返回 JSON 数组",
       "user": "为以下用户生成 {count} 条对话消息，覆盖类别：{categories}\n\n用户画像：\n{persona_text}\n\n直接返回 JSON 数组，如 [\"刚开完会，要点我整理一下\", \"想到个产品点子先记下来\"]"
     },
     "fact_extraction": {

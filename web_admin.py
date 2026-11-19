@@ -4191,7 +4191,13 @@ FACT_KEY_TEMPLATES = {
     ("living", "neighborhood"): ["我住在{val}附近", "我家在{val}那边"],
     # family（使用新 key）
     ("family", "father"): ["我爸{val}", "我父亲{val}"],
-    ("family", "mother"): ["我妈{val}", "我母亲{val}"],
+    ("family", "mother"): [
+        "我妈{val}",
+        "我母亲{val}",
+        "我妈催婚我都左耳进右耳出,但一吐槽工作她就站我,还狂寄老家特产",
+        "我妈又打电话来催相亲,我敷衍了两句就挂了,她其实挺关心我就是太焦虑",
+        "我妈听说我最近加班严重,第二天就寄了一箱土特产过来,怕我吃不好",
+    ],
     ("family", "sibling"): ["我{val}", "我家里{val}"],
     ("family", "family_structure"): ["我是{val}", "我家{val}"],
     ("family", "hometown"): ["我老家是{val}的", "我是{val}人"],
