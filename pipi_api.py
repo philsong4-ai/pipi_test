@@ -414,6 +414,8 @@ def _call_pipi_stream_inner(messages, device_id, timeout, api_url, api_key, extr
 # ─── OHO Chat 对话（POST /chat/sessions + /stream + :end）─────────────
 
 OHO_DEFAULT_BASE = os.environ.get("OHO_BASE_URL", "https://api-staging.tryoho.ai/oho/v1")
+# 认证：除 GET /status 外所有 OHO 接口要求 X-Api-Token（文档约定固定值，登录体系接入前过渡用）
+OHO_DEFAULT_API_TOKEN = os.environ.get("OHO_API_TOKEN", "bea18088b75c889e170f6614ee8854a7755f7cee90bc439f")
 
 
 def _oho_envelope(resp) -> Dict:
@@ -427,10 +429,24 @@ def _oho_envelope(resp) -> Dict:
     return body.get("data") or {}
 
 
+def _oho_headers(user_id: str, extra_headers: dict = None, content_type: str = "application/json",
+                 accept: str = None, api_token: str = None) -> Dict:
+    """构造 OHO 请求头：X-Api-Token 鉴权 + X-User-Id 归属。"""
+    headers = {"X-Api-Token": api_token or OHO_DEFAULT_API_TOKEN, "X-User-Id": user_id}
+    if content_type:
+        headers["Content-Type"] = content_type
+    if accept:
+        headers["Accept"] = accept
+    if extra_headers:
+        headers.update(extra_headers)
+    return headers
+
+
 def oho_create_chat_session(
     base_url: str = None,
     user_id: str = "test_user",
     started_at: int = None,
+    timezone: str = "Asia/Shanghai",
     timeout: int = 15,
     extra_headers: dict = None,
 ) -> Dict:
@@ -438,14 +454,12 @@ def oho_create_chat_session(
     base = base_url or OHO_DEFAULT_BASE
     if started_at is None:
         started_at = int(time.time() * 1000)
-    headers = {"Content-Type": "application/json", "X-User-Id": user_id}
-    if extra_headers:
-        headers.update(extra_headers)
+    headers = _oho_headers(user_id, extra_headers)
     try:
         resp = requests.post(
             f"{base}/chat/sessions",
             headers=headers,
-            json={"startedAt": started_at},
+            json={"startedAt": started_at, "timezone": timezone},
             timeout=timeout,
         )
         data = _oho_envelope(resp)
@@ -463,20 +477,22 @@ def oho_chat_stream(
     user_id: str = "test_user",
     timeout: int = 60,
     extra_headers: dict = None,
+    api_token: str = None,
 ) -> Dict:
     """
     调 OHO chat SSE 流式接口，返回完整回复。
     接口：POST /chat/sessions/{recordId}/stream
     """
     base = base_url or OHO_DEFAULT_BASE
-    headers = {
-        "Content-Type": "application/json",
-        "Accept": "text/event-stream",
-        "X-User-Id": user_id,
+    headers = _oho_headers(user_id, extra_headers, accept="text/event-stream", api_token=api_token)
+    # 消息幂等：每条消息生成 uuid，保证「同一 recordId + messageId 恰好一条回复」
+    msg_id = str(uuid.uuid4())
+    req_id = f"pipi_test_{int(time.time()*1000)}_{uuid.uuid4().hex[:8]}"
+    payload = {
+        "messageId": msg_id,
+        "requestId": req_id,
+        "messages": messages,
     }
-    if extra_headers:
-        headers.update(extra_headers)
-    payload = {"messages": messages}
 
     start_time = time.time()
     first_token_time = None
@@ -507,6 +523,9 @@ def oho_chat_stream(
                 continue
             try:
                 data = json.loads(json_str)
+                # 空白输入拒绝：SSE 直接返回 {"error":"..."} + [DONE]
+                if data.get("error"):
+                    return {"full_text": "", "response_time_ms": -1, "error": data["error"]}
                 for choice in data.get("choices", []):
                     delta = choice.get("delta", {}) or {}
                     content = delta.get("content", "")
@@ -539,9 +558,7 @@ def oho_end_chat_session(
 ) -> Dict:
     """结束 OHO chat 会话，触发归档。返回 {status} 或 {error}。"""
     base = base_url or OHO_DEFAULT_BASE
-    headers = {"Content-Type": "application/json", "X-User-Id": user_id}
-    if extra_headers:
-        headers.update(extra_headers)
+    headers = _oho_headers(user_id, extra_headers)
     try:
         resp = requests.post(
             f"{base}/chat/sessions/{record_id}:end",
@@ -566,9 +583,7 @@ def oho_get_record_status(
 ) -> Dict:
     """轮询记录状态。返回 {status, title, summaryMarkdown, ...} 或 {error}。"""
     base = base_url or OHO_DEFAULT_BASE
-    headers = {"X-User-Id": user_id}
-    if extra_headers:
-        headers.update(extra_headers)
+    headers = _oho_headers(user_id, extra_headers, content_type=None)
     try:
         resp = requests.get(
             f"{base}/records/{record_id}/status",
@@ -590,6 +605,8 @@ def call_oho_chat(
     duration_seconds: int = 0,
     timeout: int = 60,
     extra_headers: dict = None,
+    timezone: str = "Asia/Shanghai",
+    api_token: str = None,
 ) -> Dict:
     """
     端到端 OHO chat 调用：创建会话 → SSE 流式对话 → 结束归档。
@@ -598,7 +615,8 @@ def call_oho_chat(
     base = base_url or OHO_DEFAULT_BASE
 
     sess = oho_create_chat_session(
-        base_url=base, user_id=user_id, timeout=15, extra_headers=extra_headers
+        base_url=base, user_id=user_id, timeout=15,
+        extra_headers=extra_headers, timezone=timezone,
     )
     if "error" in sess:
         return {"full_text": "", "response_time_ms": -1, "error": sess["error"]}
@@ -610,6 +628,7 @@ def call_oho_chat(
         record_id, messages,
         base_url=base, user_id=user_id,
         timeout=timeout, extra_headers=extra_headers,
+        api_token=api_token,
     )
 
     _ = oho_end_chat_session(

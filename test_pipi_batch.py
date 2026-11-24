@@ -22,7 +22,8 @@ from pipi_api import call_pipi_stream, build_system_prompt
 
 # ─── 多轮对话助手 ─────────────────────────────────
 
-_ROUND_PATTERN = re.compile(r"【R(\d+)】(.*?)(?=\n【R\d+】|$)", re.DOTALL)
+# 兼容中文方括号【】(pipi) 和英文方括号[](OHO)
+_ROUND_PATTERN = re.compile(r"[\[【]R(\d+)[\]】](.*?)(?=\n[\[【]R\d+[\]】]|$)", re.DOTALL)
 
 
 def _resolve_api(target_api: str = "pipi"):
@@ -254,7 +255,7 @@ def quick_test(messages_text: str, device_id: str = "TEST_DEV_001", target_api: 
     api_url, api_key, extra_headers, protocol = _resolve_api(target_api)
     system_prompt = build_system_prompt(device_id=device_id, target_api=target_api)
 
-    if messages_text.startswith("【R"):
+    if messages_text.startswith("【R") or messages_text.startswith("[R"):
         matches = _ROUND_PATTERN.findall(messages_text)
         if matches:
             # 只发第一轮

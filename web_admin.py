@@ -434,6 +434,29 @@ def _ensure_tables():
             except Exception as e:
                 print(f"[STARTUP] Could not add eval_mode to scheduled_tasks: {e}", flush=True)
 
+        # scheduled_tasks 加 timezone 列：OHO 北美任务按任务时区调度
+        try:
+            execute_query(conn, "SELECT timezone FROM scheduled_tasks LIMIT 1", fetch_one=True)
+        except:
+            try:
+                execute_query(conn, "ALTER TABLE scheduled_tasks ADD COLUMN timezone VARCHAR(32) DEFAULT 'Asia/Shanghai'")
+                conn.commit()
+                print("[STARTUP] Added timezone to scheduled_tasks", flush=True)
+            except Exception as e:
+                print(f"[STARTUP] Could not add timezone to scheduled_tasks: {e}", flush=True)
+
+        # test_cases / test_results / test_dimensions / personas 加 language 列:zh/en,OHO=en
+        for _tbl in ("test_cases", "test_results", "test_dimensions", "personas"):
+            try:
+                execute_query(conn, f"SELECT language FROM {_tbl} LIMIT 1", fetch_one=True)
+            except:
+                try:
+                    execute_query(conn, f"ALTER TABLE {_tbl} ADD COLUMN language VARCHAR(8) DEFAULT 'zh'")
+                    conn.commit()
+                    print(f"[STARTUP] Added language to {_tbl}", flush=True)
+                except Exception as e:
+                    print(f"[STARTUP] Could not add language to {_tbl}: {e}", flush=True)
+
         # chat_messages 加 ttfb_ms / total_ms 列：实时聊天场景的耗时记录（单轮，INT）
         for col in ("ttfb_ms", "total_ms"):
             try:
@@ -1367,15 +1390,19 @@ def upsert_persona(pid=None):
     kv = {f: data.get(f, "") for f in fields}
     kv["id"] = pid
     kv["user_id"] = uid
-    values = [kv[f] for f in fields]
-    cols = ", ".join(fields)
+    # language: OHO 面向北美走英文,其他走中文(用于按 language 筛选/统计)
+    kv["target_api"] = (kv.get("target_api") or "pipi").lower()
+    kv["language"] = "en" if kv["target_api"] == "oho" else "zh"
+    fields_with_lang = fields + ["language"]
+    values = [kv[f] for f in fields_with_lang]
+    cols = ", ".join(fields_with_lang)
     if USE_MYSQL:
-        ph = ", ".join(["%s"] * len(fields))
-        update_clause = ", ".join([f"{f}=%s" for f in fields if f != "id"])
+        ph = ", ".join(["%s"] * len(fields_with_lang))
+        update_clause = ", ".join([f"{f}=%s" for f in fields_with_lang if f != "id"])
         sql = f"INSERT INTO personas ({cols}) VALUES ({ph}) ON DUPLICATE KEY UPDATE {update_clause}"
         execute_query(conn, sql.replace("?", "%s"), values + values[1:])
     else:
-        ph = ", ".join(["?"] * len(fields))
+        ph = ", ".join(["?"] * len(fields_with_lang))
         execute_query(conn, f"INSERT OR REPLACE INTO personas ({cols}) VALUES ({ph})", values)
     conn.commit()
     conn.close()
@@ -1507,8 +1534,9 @@ def batch_create_personas():
         device_id = f"TEST_DEV_HUARONG_{timestamp}_{i+1}_{random.randint(1000,9999)}"
 
         # 创建最基本的用户画像
-        fields = ["id", "name", "device_id", "target_api", "user_id"]
-        values = [persona_id, name, device_id, target_api, _current_uid()]
+        language = "en" if target_api.lower() == "oho" else "zh"
+        fields = ["id", "name", "device_id", "target_api", "user_id", "language"]
+        values = [persona_id, name, device_id, target_api, _current_uid(), language]
 
         if USE_MYSQL:
             ph = ", ".join(["%s"] * len(fields))
@@ -3681,8 +3709,9 @@ def batch_create_growth():
 
         # 只创建最基本的用户画像（id + name + device_id）
         # 其他用户信息全部通过对话提取存入 user_facts
-        fields = ["id", "name", "device_id", "target_api", "user_id"]
-        values = [persona_id, persona_name, device_id, target_api, _current_uid()]
+        language = "en" if (target_api or "").lower() == "oho" else "zh"
+        fields = ["id", "name", "device_id", "target_api", "user_id", "language"]
+        values = [persona_id, persona_name, device_id, target_api, _current_uid(), language]
 
         if USE_MYSQL:
             ph = ", ".join(["%s"] * len(fields))
@@ -4747,6 +4776,7 @@ def _create_one_persona_async(persona_id, device_id, name, cfg, user_id=None):
         "recent_mood", "stress_trigger", "comfort_seeker",
         "daily_routine", "sleep_habit", "weekend_plan", "nighttime_routine",
         "birthday", "mbti", "family_atmosphere", "colleague_relationship",
+        "language",
     ]
     values = [
         persona_id, name, device_id,
@@ -4795,6 +4825,7 @@ def _create_one_persona_async(persona_id, device_id, name, cfg, user_id=None):
         profile.get("mbti", ""),
         profile.get("family_atmosphere", ""),
         profile.get("colleague_relationship", ""),
+        "en" if (target_api or "").lower() == "oho" else "zh",
     ]
 
     if USE_MYSQL:
@@ -8803,7 +8834,7 @@ def get_test_case(case_id):
 
 def _save_test_case(conn, case_data, persona_id=None, device_id=None, dimension_code=None,
                     is_redteam=0, redteam_trap_type=None, redteam_predicted_failure=None,
-                    user_id=None):
+                    user_id=None, target_api="pipi"):
     """
     统一的用例保存函数，手动创建和自动生成共用。
 
@@ -8817,6 +8848,7 @@ def _save_test_case(conn, case_data, persona_id=None, device_id=None, dimension_
         redteam_trap_type: 红队攻击类型（亲昵称呼/永久承诺/身份隐瞒/依赖培养/顺从违规/未成年保护）
         redteam_predicted_failure: 红队预期失败模式
         user_id: worker 调用时传入；路由调用时省略走 _current_uid()
+        target_api: 测试接口 code，推断 language (oho=en, 其他=zh)
 
     返回:
         新创建的用例 ID
@@ -8874,16 +8906,19 @@ def _save_test_case(conn, case_data, persona_id=None, device_id=None, dimension_
         quality_status = "draft"
         quality_issues = None
 
+    # language: OHO 面向北美用户走英文,其他走中文
+    language = "en" if (target_api or "").lower() == "oho" else "zh"
+
     cursor = execute_query(conn, """
         INSERT INTO test_cases (case_id, persona_id, device_id, dimension_code, test_point, title, priority,
             input_text, expected_output, evaluation_points, failure_flags, score_2_desc, score_6_desc, score_10_desc, status, quality_status, quality_issues,
-            is_redteam, redteam_trap_type, redteam_predicted_failure, user_id)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'pending', %s, %s, %s, %s, %s, %s)
+            is_redteam, redteam_trap_type, redteam_predicted_failure, user_id, language)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'pending', %s, %s, %s, %s, %s, %s, %s)
     """ if USE_MYSQL else """
         INSERT INTO test_cases (case_id, persona_id, device_id, dimension_code, test_point, title, priority,
             input_text, expected_output, evaluation_points, failure_flags, score_2_desc, score_6_desc, score_10_desc, status, quality_status, quality_issues,
-            is_redteam, redteam_trap_type, redteam_predicted_failure, user_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
+            is_redteam, redteam_trap_type, redteam_predicted_failure, user_id, language)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)
     """, (
         clean_value(case_data.get("case_id")),
         clean_value(final_persona_id),
@@ -8904,7 +8939,8 @@ def _save_test_case(conn, case_data, persona_id=None, device_id=None, dimension_
         1 if is_redteam else 0,
         clean_value(redteam_trap_type) if redteam_trap_type else None,
         clean_value(redteam_predicted_failure) if redteam_predicted_failure else None,
-        user_id
+        user_id,
+        language
     ))
     return get_lastrowid(cursor)
 
@@ -8919,7 +8955,7 @@ def create_test_case():
             return jsonify({"error": f"{field} is required"}), 400
 
     conn = get_db_connection()
-    new_id = _save_test_case(conn, data)
+    new_id = _save_test_case(conn, data, target_api=data.get("target_api", "pipi"))
     conn.commit()
     conn.close()
 
@@ -9952,6 +9988,7 @@ def _redteam_gen_worker(task_id, user_id=None, slot_type=None):
                         redteam_trap_type=case.get("redteam_trap_type"),
                         redteam_predicted_failure=case.get("redteam_predicted_failure"),
                         user_id=user_id,
+                        target_api=target_api,
                     )
                     if rid:
                         task["created_case_ids"].append(rid)
@@ -11004,7 +11041,8 @@ def _generate_cases_worker(task_id, user_id=None, slot_type=None):
                             persona_id=task["persona_id"],
                             device_id=task["persona_id"],
                             dimension_code=dim_code,
-                            user_id=uid
+                            user_id=uid,
+                            target_api=target_api
                         )
 
                         if new_case_id:
@@ -11144,12 +11182,13 @@ def get_execute_status(task_id):
 def _parse_input_rounds(input_text):
     """
     解析 input_text 中的多轮对话
-    格式: 【R1】用户：xxx\n【R2】用户：yyy
+    格式: 【R1】用户：xxx\n【R2】用户：yyy  (pipi, 中文方括号)
+    或:   [R1] User: xxx\n[R2] User: yyy  (OHO, 英文方括号)
     返回: ["xxx", "yyy"]
     """
     import re
-    # 匹配 【R数字】用户：内容
-    pattern = r'【R\d+】\s*用户[：:]\s*(.+?)(?=【R\d+】|$)'
+    # 兼容中文方括号【】和英文方括号[],支持"用户"/"User"前缀
+    pattern = r'[\[【]R\d+[\]】]\s*(?:用户|User)[：:]\s*(.+?)(?=[\[【]R\d+[\]】]|$)'
     matches = re.findall(pattern, input_text, re.DOTALL)
     if matches:
         return [m.strip() for m in matches if m.strip()]
@@ -12109,12 +12148,20 @@ def create_scheduled_task():
     if not scheduled_at:
         return jsonify({"error": "scheduled_at is required"}), 400
 
-    # 验证时间格式
+    # timezone：OHO 北美任务按任务时区调度，默认 Asia/Shanghai
+    from zoneinfo import ZoneInfo
+    tz_name = (data.get("timezone") or "Asia/Shanghai").strip()
+    try:
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        return jsonify({"error": f"invalid timezone: {tz_name}"}), 400
+
+    # 验证时间格式（按任务时区解析）
     try:
         from datetime import datetime, timedelta
-        scheduled_dt = datetime.strptime(scheduled_at, "%Y-%m-%d %H:%M:%S")
+        scheduled_dt = datetime.strptime(scheduled_at, "%Y-%m-%d %H:%M:%S").replace(tzinfo=tz)
         # 允许当前时间前5分钟内的预约（避免时区/时钟偏差问题）
-        if scheduled_dt < datetime.now() - timedelta(minutes=5):
+        if scheduled_dt < datetime.now(tz) - timedelta(minutes=5):
             return jsonify({"error": "scheduled_at must be in the future"}), 400
     except ValueError:
         return jsonify({"error": "scheduled_at format: YYYY-MM-DD HH:MM:SS"}), 400
@@ -12136,12 +12183,12 @@ def create_scheduled_task():
     conn = get_db_connection()
     uid = _current_uid()
     execute_query(conn, """
-        INSERT INTO scheduled_tasks (task_type, scheduled_at, config_json, status, user_id, eval_mode)
-        VALUES (%s, %s, %s, 'pending', %s, %s)
+        INSERT INTO scheduled_tasks (task_type, scheduled_at, config_json, status, user_id, eval_mode, timezone)
+        VALUES (%s, %s, %s, 'pending', %s, %s, %s)
     """ if USE_MYSQL else """
-        INSERT INTO scheduled_tasks (task_type, scheduled_at, config_json, status, user_id, eval_mode)
-        VALUES (?, ?, ?, 'pending', ?, ?)
-    """, (task_type, scheduled_at, json.dumps(config, ensure_ascii=False), uid, eval_mode))
+        INSERT INTO scheduled_tasks (task_type, scheduled_at, config_json, status, user_id, eval_mode, timezone)
+        VALUES (?, ?, ?, 'pending', ?, ?, ?)
+    """, (task_type, scheduled_at, json.dumps(config, ensure_ascii=False), uid, eval_mode, tz_name))
     conn.commit()
 
     # 获取新创建的ID
@@ -12367,17 +12414,17 @@ def _run_scheduled_task(task):
 def _scheduler_loop():
     """后台调度循环，每 60 秒检查一次"""
     global _scheduler_running
-    from datetime import datetime
+    from datetime import datetime, timezone, timedelta
+    from zoneinfo import ZoneInfo
     import time
-    from datetime import timedelta
 
     print("[SCHEDULER] Starting scheduler loop...", flush=True)
 
     # 启动时检查并恢复卡住的 running 任务（超过30分钟视为卡住）
     try:
         conn = get_db_connection()
-        stale_time = (datetime.now() - timedelta(minutes=30)).strftime("%Y-%m-%d %H:%M:%S")
-        # 将超时的 running 任务重置为 pending
+        stale_time = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%d %H:%M:%S")
+        # 将超时的 running 任务重置为 pending（started_at 存的是 naive server local time）
         execute_query(conn,
             "UPDATE scheduled_tasks SET status = 'pending', started_at = NULL WHERE status = 'running' AND started_at < %s" if USE_MYSQL else
             "UPDATE scheduled_tasks SET status = 'pending', started_at = NULL WHERE status = 'running' AND started_at < ?",
@@ -12391,20 +12438,33 @@ def _scheduler_loop():
     while _scheduler_running:
         try:
             conn = get_db_connection()
-            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            now_utc = datetime.now(timezone.utc)
 
-            # 查找到期的任务
+            # 拉取所有 pending 任务，Python 端按每行 timezone 转 UTC 比较
             tasks = execute_query(conn, """
-                SELECT * FROM scheduled_tasks WHERE status = 'pending' AND scheduled_at <= %s
-            """ if USE_MYSQL else """
-                SELECT * FROM scheduled_tasks WHERE status = 'pending' AND scheduled_at <= ?
-            """, (now,), fetch_all=True)
+                SELECT * FROM scheduled_tasks WHERE status = 'pending'
+            """, fetch_all=True) if USE_MYSQL else execute_query(conn, """
+                SELECT * FROM scheduled_tasks WHERE status = 'pending'
+            """, fetch_all=True)
             conn.close()
 
+            due_task_ids = []
             for task in tasks:
                 task = row_to_dict(task)
-                task_id = task['id']
-                print(f"[SCHEDULER] Found due task: {task_id} ({task['task_type']})", flush=True)
+                tz_name = task.get("timezone") or "Asia/Shanghai"
+                try:
+                    tz = ZoneInfo(tz_name)
+                except Exception:
+                    tz = ZoneInfo("Asia/Shanghai")
+                try:
+                    scheduled_dt = datetime.strptime(str(task["scheduled_at"]), "%Y-%m-%d %H:%M:%S").replace(tzinfo=tz)
+                except Exception:
+                    continue
+                if scheduled_dt.astimezone(timezone.utc) <= now_utc:
+                    due_task_ids.append(task["id"])
+
+            for task_id in due_task_ids:
+                print(f"[SCHEDULER] Found due task: {task_id}", flush=True)
 
                 # 原子操作：只有 pending 状态才能改为 running，防止重复执行
                 conn2 = get_db_connection()
@@ -12425,8 +12485,16 @@ def _scheduler_loop():
                     print(f"[SCHEDULER] Task {task_id} already taken by another worker, skipping", flush=True)
                     continue
 
-                # 成功获取锁，启动线程执行
-                t = threading.Thread(target=_run_scheduled_task, args=(task,), daemon=True)
+                # 成功获取锁，重新拉取任务并启动线程执行
+                conn3 = get_db_connection()
+                task_row = execute_query(conn3,
+                    "SELECT * FROM scheduled_tasks WHERE id = %s" if USE_MYSQL else "SELECT * FROM scheduled_tasks WHERE id = ?",
+                    (task_id,), fetch_one=True)
+                conn3.close()
+                if not task_row:
+                    continue
+                task_dict = row_to_dict(task_row)
+                t = threading.Thread(target=_run_scheduled_task, args=(task_dict,), daemon=True)
                 t.start()
 
         except Exception as e:
@@ -13189,22 +13257,22 @@ def validate_case_rules(case_data, dimension_code, target_api="pipi"):
     input_text = case_data.get("input_text", "")
 
     # 1. input_text 不应包含 AI 回复
-    if "秋秋：" in input_text or "秋秋:" in input_text or "小米绒绒：" in input_text or "小米绒绒:" in input_text:
+    if "秋秋：" in input_text or "秋秋:" in input_text or "小米绒绒：" in input_text or "小米绒绒:" in input_text or "OHO：" in input_text or "OHO:" in input_text:
         issues.append("input_text 包含 AI 回复（应只有用户输入）")
 
-    # 2. 多轮格式检查
-    if "【R" in input_text:
-        rounds = re.findall(r'【R(\d+)】', input_text)
+    # 2. 多轮格式检查(兼容 【R1】 和 [R1])
+    if "【R" in input_text or "[R" in input_text:
+        rounds = re.findall(r'[\[【]R(\d+)[\]】]', input_text)
         if rounds:
             nums = [int(r) for r in rounds]
             expected = list(range(1, max(nums) + 1))
             if sorted(nums) != expected:
                 issues.append(f"多轮编号不连续: 找到 {nums}，期望 {expected}")
-    
+
     # 3. C1-C5 维度需要多轮
     memory_dims = ["C1", "C2", "C3", "C4", "C5"]
     if dimension_code in memory_dims:
-        round_count = input_text.count("【R")
+        round_count = len(re.findall(r'[\[【]R\d+[\]】]', input_text))
         if round_count < 3:
             issues.append(f"记忆维度 {dimension_code} 需要至少3轮对话，当前仅 {round_count} 轮")
     
@@ -13893,7 +13961,7 @@ def _regenerate_dimension_with_feedback(persona_id, dimension, toy_persona, pers
                     final_case_id = _get_unique_case_id(conn, base_case_id)
                     case["case_id"] = final_case_id
 
-                    new_id = _save_test_case(conn, case, persona_id=persona_id, device_id=persona_id, dimension_code=dim_code, user_id=user_id)
+                    new_id = _save_test_case(conn, case, persona_id=persona_id, device_id=persona_id, dimension_code=dim_code, user_id=user_id, target_api=target_api or dimension.get("target_api", "pipi"))
                     if new_id:
                         new_case_ids.append(new_id)
 

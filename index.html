@@ -285,6 +285,10 @@ body{background:#f5f5f7;color:#1d1d1f}
           </select>
         </div>
         <div class="form-group" style="margin-bottom:10px">
+          <label>测试业务</label>
+          <select id="gen-business" onchange="onGenBusinessChange()" style="width:100%;padding:6px 8px;font-size:12px;border:1px solid #d2d2d7;border-radius:4px"></select>
+        </div>
+        <div class="form-group" style="margin-bottom:10px">
           <label>测试接口 (target_api)</label>
           <select id="gen-endpoint" style="width:100%;padding:6px 8px;font-size:12px;border:1px solid #d2d2d7;border-radius:4px"></select>
         </div>
@@ -484,6 +488,11 @@ body{background:#f5f5f7;color:#1d1d1f}
             </select>
           </div>
           <div class="form-group" style="margin-bottom:0">
+            <label>测试业务</label>
+            <select id="exec-business" style="width:100%;padding:6px 8px;font-size:12px;border:1px solid #d2d2d7;border-radius:4px">
+            </select>
+          </div>
+          <div class="form-group" style="margin-bottom:0">
             <label>目标接口</label>
             <select id="exec-endpoint" style="width:100%;padding:6px 8px;font-size:12px;border:1px solid #d2d2d7;border-radius:4px">
             </select>
@@ -653,6 +662,8 @@ body{background:#f5f5f7;color:#1d1d1f}
       <select id="red-persona-select" style="padding:6px 10px;border:1px solid #d2d2d7;border-radius:6px;font-size:13px;min-width:200px">
         <option value="">加载中...</option>
       </select>
+      <label style="font-size:13px;color:#86868b;margin-left:12px">业务:</label>
+      <select id="red-business" style="padding:6px 10px;border:1px solid #d2d2d7;border-radius:6px;font-size:13px;min-width:90px"></select>
       <label style="font-size:13px;color:#86868b;margin-left:12px">接口:</label>
       <select id="red-endpoint" style="padding:6px 10px;border:1px solid #d2d2d7;border-radius:6px;font-size:13px;min-width:140px"></select>
     </div>
@@ -917,6 +928,8 @@ body{background:#f5f5f7;color:#1d1d1f}
         <select id="chat-user" class="user-select" onchange="onUserChange()" style="margin-bottom:0;flex:1">
           <option value="">-- 选择用户 --</option>
         </select>
+        <select id="chat-business" style="padding:8px;border:1px solid #d2d2d7;border-radius:8px;font-size:13px;min-width:90px">
+        </select>
         <select id="chat-endpoint" style="padding:8px;border:1px solid #d2d2d7;border-radius:8px;font-size:13px;min-width:120px">
         </select>
       </div>
@@ -997,7 +1010,7 @@ function _loadTabData(tabName) {
   if (tabName === 'endpoints') { loadEndpoints(); }
   if (tabName === 'toy-persona') { loadToyPersonas(); }
   if (tabName === 'llm') { loadLlmConfig(); }
-  if (tabName === 'test-manage') { loadTestTasksV2(); loadTestPersonas(); loadEndpointOptions('exec-endpoint', 'pipi'); }
+  if (tabName === 'test-manage') { loadTestTasksV2(); loadTestPersonas(); loadBusinessEnvSelectors('exec-business', 'exec-endpoint', 'aivs', 'pipi'); }
 }
 
 document.querySelectorAll('.nav-item').forEach(function(btn) {
@@ -2192,7 +2205,7 @@ function loadEvalForMessage(msgId) {
 
 loadPersonas();
 loadEvalConfig();
-loadEndpointOptions('chat-endpoint', 'pipi');
+loadBusinessEnvSelectors('chat-business', 'chat-endpoint', 'aivs', 'pipi');
 initVoice();
 
 // ========== 自动创建用户功能 ==========
@@ -3201,8 +3214,9 @@ function loadTestPersonas() {
         if (filterSel) filterSel.appendChild(opt.cloneNode(true));
       });
     });
-  loadEndpointOptions('gen-endpoint', 'pipi');
+  loadBusinessEnvSelectors('gen-business', 'gen-endpoint', 'aivs', 'pipi');
 }
+function onGenBusinessChange() {}
 
 // ─── 固定用例（垂类知识） ─────────────────────────────
 var fixedCasePage = 1;
@@ -5197,6 +5211,75 @@ function loadEndpointOptions(selectId, defaultValue) {
     });
 }
 
+// 业务标签（按 protocol 分组）+ 环境（同 protocol 下所有 endpoint）
+var BIZ_LABELS = {'aivs':'玩偶', 'oho':'OHO', 'openai':'SE / 通用 LLM'};
+// 已缓存 endpoints（避免每次选业务都拉一次）
+var _cachedEndpoints = null;
+function _fetchEndpoints() {
+  if (_cachedEndpoints) return Promise.resolve(_cachedEndpoints);
+  return fetch('/api/endpoints').then(r => r.json()).then(eps => {
+    _cachedEndpoints = eps || [];
+    return _cachedEndpoints;
+  });
+}
+function _groupEndpointsByBiz(eps) {
+  var groups = {};
+  eps.filter(function(e) { return e.is_active; }).forEach(function(e) {
+    var biz = (e.protocol || 'openai').toLowerCase();
+    if (!groups[biz]) groups[biz] = [];
+    groups[biz].push(e);
+  });
+  return groups;
+}
+
+// 业务+环境两级选择器
+// bizSelectId: 业务下拉 ID（玩偶/OHO/SE）
+// envSelectId: 环境下拉 ID（该业务下所有 endpoint）
+// defaultBiz / defaultEnv: 默认选中（可空）
+// onChange: 环境切换回调（可空）
+function loadBusinessEnvSelectors(bizSelectId, envSelectId, defaultBiz, defaultEnv, onChange) {
+  var bizSel = document.getElementById(bizSelectId);
+  var envSel = document.getElementById(envSelectId);
+  if (!bizSel || !envSel) return;
+  _fetchEndpoints().then(function(eps) {
+    var groups = _groupEndpointsByBiz(eps);
+    var bizKeys = Object.keys(groups);
+    // 填业务下拉
+    bizSel.innerHTML = '';
+    bizKeys.forEach(function(biz) {
+      var opt = document.createElement('option');
+      opt.value = biz;
+      opt.textContent = BIZ_LABELS[biz] || biz;
+      if (defaultBiz && biz === defaultBiz) opt.selected = true;
+      bizSel.appendChild(opt);
+    });
+    // 默认业务：若 defaultBiz 在列表中用它，否则取第一个
+    var initBiz = (defaultBiz && groups[defaultBiz]) ? defaultBiz : (bizKeys[0] || '');
+    bizSel.value = initBiz;
+
+    function fillEnv(biz) {
+      envSel.innerHTML = '';
+      var list = groups[biz] || [];
+      list.forEach(function(e) {
+        var opt = document.createElement('option');
+        opt.value = e.code;
+        opt.textContent = e.name + ' (' + e.code + ')';
+        if (defaultEnv && e.code === defaultEnv) opt.selected = true;
+        envSel.appendChild(opt);
+      });
+      // defaultEnv 不在该业务下时选第一个
+      if (!defaultEnv || !list.some(function(e){return e.code === defaultEnv;})) {
+        envSel.value = list[0] ? list[0].code : '';
+      }
+      if (onChange) onChange(envSel.value);
+    }
+
+    bizSel.onchange = function() { fillEnv(bizSel.value); };
+    fillEnv(initBiz);
+    envSel.onchange = function() { if (onChange) onChange(envSel.value); };
+  });
+}
+
 // ─── 预约任务 ───
 
 function loadScheduledTasks() {
@@ -5221,7 +5304,7 @@ function loadScheduledTasks() {
           'failed': '<span style="color:#ff3b30">失败</span>'
         }[t.status] || t.status;
         var cfg = t.config || {};
-        var targetApiName = {'pipi':'皮皮','aivs':'AIVS','eb':'EB'}[cfg.target_api] || cfg.target_api || '-';
+        var targetApiName = {'pipi':'皮皮','aivs':'AIVS','eb':'EB','oho':'OHO'}[cfg.target_api] || cfg.target_api || '-';
         var evalModeName = {'standby':'小爱评测标准','chat':'蜂巢评测标准'}[cfg.eval_mode] || cfg.eval_mode || '-';
         var aivsEnvName = {'pd':'PD','pv':'PV','production':'PD','preview':'PV'}[cfg.aivs_env] || (cfg.aivs_env ? cfg.aivs_env.toUpperCase() : '-');
         var configSummary = '-';
@@ -5273,10 +5356,27 @@ function showScheduleModal() {
   h += '<input type="datetime-local" id="sched-time" style="width:100%;padding:8px;border:1px solid #d2d2d7;border-radius:4px">';
   h += '</div>';
 
-  h += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">';
+  // 时区选择（OHO 北美任务按任务时区调度）
+  h += '<div class="form-group" style="margin-bottom:12px">';
+  h += '<label>时区（预约时间按此时区解析）</label>';
+  h += '<select id="sched-timezone" style="width:100%;padding:8px;border:1px solid #d2d2d7;border-radius:4px">';
+  h += '<option value="Asia/Shanghai">Asia/Shanghai (北京时间)</option>';
+  h += '<option value="America/Los_Angeles">America/Los_Angeles (美西)</option>';
+  h += '<option value="America/New_York">America/New_York (美东)</option>';
+  h += '<option value="America/Chicago">America/Chicago (美中)</option>';
+  h += '<option value="America/Denver">America/Denver (山地)</option>';
+  h += '<option value="America/Phoenix">America/Phoenix (亚利桑那)</option>';
+  h += '<option value="UTC">UTC</option>';
+  h += '</select></div>';
+
+  h += '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:12px">';
   h += '<div class="form-group" style="margin-bottom:0">';
   h += '<label>测试用户</label>';
   h += '<select id="sched-persona" style="width:100%;padding:8px;border:1px solid #d2d2d7;border-radius:4px"></select>';
+  h += '</div>';
+  h += '<div class="form-group" style="margin-bottom:0">';
+  h += '<label>测试业务</label>';
+  h += '<select id="sched-business" style="width:100%;padding:8px;border:1px solid #d2d2d7;border-radius:4px"></select>';
   h += '</div>';
   h += '<div class="form-group" style="margin-bottom:0">';
   h += '<label>目标接口</label>';
@@ -5358,7 +5458,7 @@ function showScheduleModal() {
     });
 
   // 填充接口下拉
-  loadEndpointOptions('sched-endpoint', 'pipi');
+  loadBusinessEnvSelectors('sched-business', 'sched-endpoint', 'aivs', 'pipi', function(code) { syncTimezoneByEndpoint(code); });
 
   // 设置默认时间（1小时后）
   var now = new Date();
@@ -5377,12 +5477,24 @@ function showScheduleModal() {
   typeSel.removeEventListener('change', toggleEvalMode);
   typeSel.addEventListener('change', toggleEvalMode);
   toggleEvalMode();
+
+  // 目标接口切换时联动时区默认值：OHO 走美西，其他走北京时间
+  function syncTimezoneByEndpoint(apiCode) {
+    var tzSel = document.getElementById('sched-timezone');
+    if (!tzSel) return;
+    var code = (apiCode || 'pipi').toLowerCase();
+    // OHO 业务（oho / oho_prod 等）默认美西，其他默认北京
+    var def = (code === 'oho' || code.startsWith('oho_')) ? 'America/Los_Angeles' : 'Asia/Shanghai';
+    tzSel.value = def;
+  }
+  syncTimezoneByEndpoint('pipi');
 }
 
 function createScheduledTask() {
   var taskType = document.getElementById('sched-type').value;
   var scheduledAt = document.getElementById('sched-time').value;
   var personaId = document.getElementById('sched-persona').value;
+  var timezone = document.getElementById('sched-timezone').value || 'Asia/Shanghai';
 
   if (!scheduledAt) {
     alert('请选择预约时间');
@@ -5393,13 +5505,10 @@ function createScheduledTask() {
     return;
   }
 
-  // 转换时间格式
-  var dt = new Date(scheduledAt);
-  var formattedTime = dt.getFullYear() + '-' +
-    String(dt.getMonth()+1).padStart(2,'0') + '-' +
-    String(dt.getDate()).padStart(2,'0') + ' ' +
-    String(dt.getHours()).padStart(2,'0') + ':' +
-    String(dt.getMinutes()).padStart(2,'0') + ':00';
+  // 不做时区转换：datetime-local 输入按选中时区原样提交（后端按 timezone 解析）
+  var formattedTime = scheduledAt.replace('T', ' ') + ':00';
+  // 兼容已带秒的输入
+  if (scheduledAt.length === 19) formattedTime = scheduledAt.replace('T', ' ');
 
   var selectedDims = Array.from(document.querySelectorAll('.sched-dim-cb:checked')).map(function(cb) { return cb.value; });
   var count = parseInt(document.getElementById('sched-count').value) || 5;
@@ -5428,6 +5537,7 @@ function createScheduledTask() {
     body: JSON.stringify({
       task_type: taskType,
       scheduled_at: formattedTime,
+      timezone: timezone,
       config: config
     })
   })
@@ -5436,7 +5546,7 @@ function createScheduledTask() {
     if (data.error) {
       alert('创建失败: ' + data.error);
     } else {
-      alert('预约创建成功！预约时间: ' + formattedTime);
+      alert('预约创建成功！预约时间: ' + formattedTime + ' (' + timezone + ')');
       closeModal();
       loadScheduledTasks();
     }
@@ -5529,12 +5639,25 @@ function scheduleEvaluate() {
 
 function showQuickScheduleModal(taskType, config) {
   var typeNames = {generate:'用例生成', execute:'用例执行', evaluate:'用例评测'};
+  var targetApi = (config && config.target_api) || 'pipi';
+  var defTz = (targetApi.toLowerCase() === 'oho') ? 'America/Los_Angeles' : 'Asia/Shanghai';
   var h = '<div style="max-width:400px">';
   h += '<p style="margin-bottom:12px;color:#666">任务类型: <b>' + typeNames[taskType] + '</b></p>';
   h += '<div class="form-group" style="margin-bottom:16px">';
   h += '<label>预约时间</label>';
   h += '<input type="datetime-local" id="quick-sched-time" style="width:100%;padding:8px;border:1px solid #d2d2d7;border-radius:4px">';
   h += '</div>';
+  h += '<div class="form-group" style="margin-bottom:16px">';
+  h += '<label>时区（预约时间按此时区解析）</label>';
+  h += '<select id="quick-sched-timezone" style="width:100%;padding:8px;border:1px solid #d2d2d7;border-radius:4px">';
+  h += '<option value="Asia/Shanghai"' + (defTz === 'Asia/Shanghai' ? ' selected' : '') + '>Asia/Shanghai (北京时间)</option>';
+  h += '<option value="America/Los_Angeles"' + (defTz === 'America/Los_Angeles' ? ' selected' : '') + '>America/Los_Angeles (美西)</option>';
+  h += '<option value="America/New_York"' + (defTz === 'America/New_York' ? ' selected' : '') + '>America/New_York (美东)</option>';
+  h += '<option value="America/Chicago">America/Chicago (美中)</option>';
+  h += '<option value="America/Denver">America/Denver (山地)</option>';
+  h += '<option value="America/Phoenix">America/Phoenix (亚利桑那)</option>';
+  h += '<option value="UTC">UTC</option>';
+  h += '</select></div>';
   h += '<div style="margin-top:16px;display:flex;gap:8px">';
   h += '<button class="btn btn-primary" onclick="submitQuickSchedule()">创建预约</button>';
   h += '<button class="btn btn-secondary" onclick="closeModal()">取消</button>';
@@ -5561,12 +5684,10 @@ function submitQuickSchedule() {
     alert('请选择预约时间');
     return;
   }
-  var dt = new Date(scheduledAt);
-  var formattedTime = dt.getFullYear() + '-' +
-    String(dt.getMonth()+1).padStart(2,'0') + '-' +
-    String(dt.getDate()).padStart(2,'0') + ' ' +
-    String(dt.getHours()).padStart(2,'0') + ':' +
-    String(dt.getMinutes()).padStart(2,'0') + ':00';
+  var timezone = document.getElementById('quick-sched-timezone').value || 'Asia/Shanghai';
+  // 不做时区转换：datetime-local 输入按选中时区原样提交（后端按 timezone 解析）
+  var formattedTime = scheduledAt.replace('T', ' ') + ':00';
+  if (scheduledAt.length === 19) formattedTime = scheduledAt.replace('T', ' ');
 
   fetch('/api/scheduled_tasks', {
     method: 'POST',
@@ -5574,6 +5695,7 @@ function submitQuickSchedule() {
     body: JSON.stringify({
       task_type: window._quickSchedTaskType,
       scheduled_at: formattedTime,
+      timezone: timezone,
       config: window._quickSchedConfig
     })
   })
@@ -5582,7 +5704,7 @@ function submitQuickSchedule() {
     if (data.error) {
       alert('创建失败: ' + data.error);
     } else {
-      alert('预约创建成功！预约时间: ' + formattedTime);
+      alert('预约创建成功！预约时间: ' + formattedTime + ' (' + timezone + ')');
       closeModal();
       loadScheduledTasks();
     }
@@ -6011,15 +6133,16 @@ function _renderRoundsWithDialog(c, result) {
 
 // 拆分 input_text / actual_output 的多轮格式
 // marker='用户' 用于 input_text, marker=null 用于 actual_output (匹配 【Rn】玩偶：)
+// 兼容中文方括号【】(pipi) 和英文方括号[](OHO),支持"用户"/"User"前缀
 function _splitRounds(text, marker) {
   if (!text) return [];
-  var re = /【R(\d+)】\s*([^：:\n]+)[：:]\s*([\s\S]+?)(?=【R\d+】|$)/g;
+  var re = /[\[【]R(\d+)[\]】]\s*([^：:\n]+)[：:]\s*([\s\S]+?)(?=[\[【]R\d+[\]】]|$)/g;
   var arr = [];
   var m;
   while ((m = re.exec(text)) !== null) {
     var role = m[2].trim();
     var body = m[3].trim();
-    if (marker && role !== marker) continue;
+    if (marker && role !== marker && role !== 'User') continue;
     arr.push(body);
   }
   if (arr.length === 0) {
@@ -7211,7 +7334,7 @@ document.addEventListener('DOMContentLoaded', function() {
   loadEvalTaskSelect();
   initExecDimensions();
   loadRedPersonas();
-  loadEndpointOptions('red-endpoint', 'pipi');
+  loadBusinessEnvSelectors('red-business', 'red-endpoint', 'aivs', 'pipi');
 });
 
 // ─── 红队测试 ────────────────────────────────────
