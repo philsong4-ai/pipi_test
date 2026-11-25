@@ -2227,14 +2227,16 @@ function addUserConfig() {
     '<h4 style="font-size:13px;color:#1d1d1f;margin:0">用户配置 #' + id + '</h4>' +
     '<button class="btn btn-sm" style="background:#ff3b30;color:#fff;padding:2px 8px" onclick="removeUserConfig(' + id + ')">删除</button>' +
     '</div>' +
-    '<div style="display:grid;grid-template-columns:180px 150px 140px;gap:12px;margin-bottom:12px">' +
+    '<div style="display:grid;grid-template-columns:180px 150px 140px 140px;gap:12px;margin-bottom:12px">' +
     '<div><label style="font-size:11px;color:#86868b">用户名</label>' +
     '<input type="text" class="config-name" value="用户' + id + '" style="width:100%;padding:6px;border:1px solid #d2d2d7;border-radius:6px;font-size:12px"></div>' +
     '<div><label style="font-size:11px;color:#86868b">创建速度</label>' +
     '<select class="config-speed" style="width:100%;padding:6px;border:1px solid #d2d2d7;border-radius:6px;font-size:12px">' +
     '<option value="fast">快速</option><option value="normal" selected>正常</option><option value="slow">慢速</option></select></div>' +
-    '<div><label style="font-size:11px;color:#86868b">目标接口</label>' +
-    '<select class="config-endpoint" style="width:100%;padding:6px;border:1px solid #d2d2d7;border-radius:6px;font-size:12px"></select></div>' +
+    '<div><label style="font-size:11px;color:#86868b">业务</label>' +
+    '<select id="uc-biz-' + id + '" class="config-business" style="width:100%;padding:6px;border:1px solid #d2d2d7;border-radius:6px;font-size:12px"></select></div>' +
+    '<div><label style="font-size:11px;color:#86868b">环境/接口</label>' +
+    '<select id="uc-env-' + id + '" class="config-endpoint" style="width:100%;padding:6px;border:1px solid #d2d2d7;border-radius:6px;font-size:12px"></select></div>' +
     '</div>' +
     '<div style="font-size:11px;color:#86868b;margin-bottom:6px">信息类别</div>' +
     '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">' +
@@ -2249,16 +2251,8 @@ function addUserConfig() {
     '<div><label style="font-size:11px;color:#86868b">自定义消息（可选，每行一条）</label>' +
     '<textarea class="config-custom" style="width:100%;height:50px;padding:6px;border:1px solid #d2d2d7;border-radius:6px;font-size:11px;font-family:monospace" placeholder="示例：我家猫叫豆豆，今年3岁了\n最近工作压力有点大"></textarea></div>';
   container.appendChild(card);
-  // 加载接口下拉
-  var epSel = card.querySelector('.config-endpoint');
-  fetch('/api/endpoints').then(r => r.json()).then(eps => {
-    eps.filter(e => e.is_active).forEach(e => {
-      var opt = document.createElement('option');
-      opt.value = e.code;
-      opt.textContent = e.name;
-      epSel.appendChild(opt);
-    });
-  });
+  // 加载业务+环境两级下拉
+  loadBusinessEnvSelectors('uc-biz-' + id, 'uc-env-' + id, 'aivs', 'pipi');
 }
 
 function removeUserConfig(id) {
@@ -2281,10 +2275,14 @@ function startMultiGrowth() {
     card.querySelectorAll('.config-cat:checked').forEach(function(cb) { categories.push(cb.value); });
     var customText = card.querySelector('.config-custom').value.trim();
     var custom_messages = customText ? customText.split('\n').filter(function(l) { return l.trim(); }) : [];
-    var target_api = card.querySelector('.config-endpoint').value || 'pipi';
+    var bizSel = card.querySelector('.config-business');
+    var envSel = card.querySelector('.config-endpoint');
+    var sel = getEndpointSelection(bizSel.id, envSel.id);
 
     if (categories.length > 0) {
-      configs.push({name: name, speed: speed, categories: categories, custom_messages: custom_messages, target_api: target_api});
+      var cfg = {name: name, speed: speed, categories: categories, custom_messages: custom_messages, target_api: sel.target_api};
+      if (sel.aivs_env) cfg.aivs_env = sel.aivs_env;
+      configs.push(cfg);
     }
   });
 
