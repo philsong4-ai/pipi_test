@@ -239,8 +239,22 @@ def _call_pipi_stream_inner(messages, device_id, timeout, api_url, api_key, extr
         # 从 extra_headers 取 X-User-Id 兜底
         if not user_id and extra_headers and extra_headers.get("X-User-Id"):
             uid = extra_headers["X-User-Id"]
+        # OHO API messages[].role 只支持 user/assistant，不接受 system。
+        # 过滤 system，把 system 内容作为首条 user 消息前缀注入（英文指令走 OHO 英文 profile）
+        system_content = ""
+        oho_messages = []
+        for m in messages:
+            role = (m.get("role") or "").lower()
+            if role == "system":
+                system_content = (system_content + "\n" + m.get("content", "")).strip()
+            else:
+                oho_messages.append({"role": role, "content": m.get("content", "")})
+        if system_content and oho_messages:
+            first = oho_messages[0]
+            if first["role"] == "user":
+                first["content"] = system_content + "\n\n" + first["content"]
         result = call_oho_chat(
-            messages,
+            oho_messages,
             user_id=uid,
             base_url=api_url,
             duration_seconds=0,
