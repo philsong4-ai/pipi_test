@@ -1011,7 +1011,7 @@ function _loadTabData(tabName) {
   if (tabName === 'endpoints') { loadEndpoints(); }
   if (tabName === 'toy-persona') { loadToyPersonas(); }
   if (tabName === 'llm') { loadLlmConfig(); }
-  if (tabName === 'test-manage') { loadTestTasksV2(); loadTestPersonas(); loadBusinessEnvSelectors('exec-business', 'exec-endpoint', 'aivs', 'pipi'); }
+  if (tabName === 'test-manage') { loadTestTasksV2(); loadTestPersonas(); }
 }
 
 document.querySelectorAll('.nav-item').forEach(function(btn) {
@@ -1140,12 +1140,27 @@ function renderAll(data) {
   });
   document.getElementById('persona-list').innerHTML = html;
   renderPersonaPagination();
+  _filterChatUsers();
+}
+
+// 按当前 chat-business/chat-endpoint 业务下拉过滤 chat-user
+function _filterChatUsers() {
+  var selInfo = getEndpointSelection('chat-business', 'chat-endpoint');
+  var filtered = filterPersonasByBiz(personas, selInfo);
   var sel = '<option value="">-- 选择用户 --</option>';
-  personas.forEach(function(p) {
+  filtered.forEach(function(p) {
     sel += '<option value="' + escapeAttr(p.id) + '">' + escapeHtml(p.name) + ' (' + escapeHtml(p.device_id) + ')</option>';
   });
   sel += '<option value="__guest__">\uD83D\uDC65 游客（随机身份）</option>';
-  document.getElementById('chat-user').innerHTML = sel;
+  var chatUserEl = document.getElementById('chat-user');
+  if (chatUserEl) {
+    var prevVal = chatUserEl.value;
+    chatUserEl.innerHTML = sel;
+    // 保留之前选择(若仍在过滤后的列表中)
+    if (prevVal && Array.from(chatUserEl.options).some(function(o){return o.value === prevVal;})) {
+      chatUserEl.value = prevVal;
+    }
+  }
 }
 
 function renderPersonaPagination() {
@@ -1258,6 +1273,7 @@ var EDIT_FIELDS = [
   ['family_status', 'family_status (家庭状况)'],
   ['income_range', 'income_range (收入/消费)'],
   ['device_id', 'device_id (设备ID) * 身份标识'],
+  ['target_api', 'target_api (业务接口)'],
   ['spending_style', 'spending_style (消费风格)'],
   ['spending_desc', 'spending_desc (消费详情)'],
   ['interests', 'interests (兴趣爱好)'],
@@ -1362,6 +1378,8 @@ function editPersona(id) {
       h += '<textarea name="' + fk + '" rows="3">' + escapeHtml(v) + '</textarea>';
     } else if (fk === 'device_id') {
       h += '<input name="' + fk + '" value="' + escapeHtml(v) + '" readonly style="background:#f5f5f7;color:#86868b">';
+    } else if (fk === 'target_api') {
+      h += '<select name="' + fk + '" id="edit-target-api" style="width:100%;padding:6px 8px;font-size:13px;border:1px solid #d2d2d7;border-radius:6px"><option value="pipi"' + (v === 'pipi' || !v ? ' selected' : '') + '>pipi (玩偶)</option></select>';
     } else {
       h += '<input name="' + fk + '" value="' + escapeHtml(v) + '">';
     }
@@ -1375,12 +1393,36 @@ function editPersona(id) {
   h += '<button class="btn btn-secondary" onclick="closeModal()">取消</button></div>';
   document.getElementById('edit-form').innerHTML = h;
   document.getElementById('modal-bg').style.display = 'flex';
+
+  // 异步填充 target_api 下拉(按 protocol 分组: 玩偶/OHO/SE)
+  var taSel = document.getElementById('edit-target-api');
+  if (taSel) {
+    _fetchEndpoints().then(function(eps) {
+      var groups = _groupEndpointsByBiz(eps);
+      var current = p && p.target_api ? p.target_api : 'pipi';
+      var html = '';
+      var bizOrder = ['aivs', 'oho', 'openai'];
+      bizOrder.forEach(function(biz) {
+        if (!groups[biz]) return;
+        if (biz === 'aivs') {
+          html += '<option value="pipi"' + (current === 'pipi' || !current ? ' selected' : '') + '>玩偶 (pipi)</option>';
+        } else {
+          html += '<optgroup label="' + (BIZ_LABELS[biz] || biz) + '">';
+          groups[biz].forEach(function(e) {
+            html += '<option value="' + escapeAttr(e.code) + '"' + (current === e.code ? ' selected' : '') + '>' + escapeHtml(e.name) + ' (' + escapeHtml(e.code) + ')</option>';
+          });
+          html += '</optgroup>';
+        }
+      });
+      taSel.innerHTML = html;
+    });
+  }
 }
 
 function savePersona(id) {
   var form = document.getElementById('edit-form');
   var d = {};
-  var fields = form.querySelectorAll('input,textarea');
+  var fields = form.querySelectorAll('input,textarea,select');
   for (var i = 0; i < fields.length; i++) {
     d[fields[i].name] = fields[i].value;
   }
@@ -2206,7 +2248,7 @@ function loadEvalForMessage(msgId) {
 
 loadPersonas();
 loadEvalConfig();
-loadBusinessEnvSelectors('chat-business', 'chat-endpoint', 'aivs', 'pipi');
+loadBusinessEnvSelectors('chat-business', 'chat-endpoint', 'aivs', 'pipi', function() { _filterChatUsers(); });
 initVoice();
 
 // ========== 自动创建用户功能 ==========
@@ -3198,22 +3240,54 @@ function loadTestPersonas() {
   fetch('/api/personas')
     .then(r => r.json())
     .then(data => {
-      var sel = document.getElementById('gen-persona');
-      var execSel = document.getElementById('exec-persona');
-      var filterSel = document.getElementById('case-filter-persona');
-      if (sel) sel.innerHTML = '<option value="">请选择用户</option>';
-      if (execSel) execSel.innerHTML = '<option value="">请选择用户</option>';
-      if (filterSel) filterSel.innerHTML = '<option value="">全部用户</option>';
-      (data.items || []).forEach(function(p) {
-        var opt = document.createElement('option');
-        opt.value = p.id;
-        opt.textContent = p.name + ' (' + p.id + ')';
-        if (sel) sel.appendChild(opt);
-        if (execSel) execSel.appendChild(opt.cloneNode(true));
-        if (filterSel) filterSel.appendChild(opt.cloneNode(true));
-      });
+      window._allPersonas = data.items || [];
+      _refreshGenPersona();
+      _refreshExecPersona();
+      _refreshCaseFilterPersona();
     });
-  loadBusinessEnvSelectors('gen-business', 'gen-endpoint', 'aivs', 'pipi');
+  loadBusinessEnvSelectors('gen-business', 'gen-endpoint', 'aivs', 'pipi', function() { _refreshGenPersona(); });
+  loadBusinessEnvSelectors('exec-business', 'exec-endpoint', 'aivs', 'pipi', function() { _refreshExecPersona(); });
+}
+
+function _refreshGenPersona() {
+  var sel = document.getElementById('gen-persona');
+  if (!sel) return;
+  var selInfo = getEndpointSelection('gen-business', 'gen-endpoint');
+  var filtered = filterPersonasByBiz(window._allPersonas || [], selInfo);
+  var prev = sel.value;
+  var html = '<option value="">请选择用户</option>';
+  filtered.forEach(function(p) {
+    html += '<option value="' + escapeAttr(p.id) + '">' + escapeHtml(p.name) + ' (' + escapeHtml(p.id) + ')</option>';
+  });
+  sel.innerHTML = html;
+  if (prev && Array.from(sel.options).some(function(o){return o.value === prev;})) sel.value = prev;
+}
+
+function _refreshExecPersona() {
+  var sel = document.getElementById('exec-persona');
+  if (!sel) return;
+  var selInfo = getEndpointSelection('exec-business', 'exec-endpoint');
+  var filtered = filterPersonasByBiz(window._allPersonas || [], selInfo);
+  var prev = sel.value;
+  var html = '<option value="">请选择用户</option>';
+  filtered.forEach(function(p) {
+    html += '<option value="' + escapeAttr(p.id) + '">' + escapeHtml(p.name) + ' (' + escapeHtml(p.id) + ')</option>';
+  });
+  sel.innerHTML = html;
+  if (prev && Array.from(sel.options).some(function(o){return o.value === prev;})) sel.value = prev;
+  if (typeof previewTaskCases === 'function') previewTaskCases();
+}
+
+function _refreshCaseFilterPersona() {
+  var sel = document.getElementById('case-filter-persona');
+  if (!sel) return;
+  var prev = sel.value;
+  var html = '<option value="">全部用户</option>';
+  (window._allPersonas || []).forEach(function(p) {
+    html += '<option value="' + escapeAttr(p.id) + '">' + escapeHtml(p.name) + ' (' + escapeHtml(p.id) + ')</option>';
+  });
+  sel.innerHTML = html;
+  if (prev && Array.from(sel.options).some(function(o){return o.value === prev;})) sel.value = prev;
 }
 function onGenBusinessChange() {}
 
@@ -5307,6 +5381,24 @@ function loadBusinessEnvSelectors(bizSelectId, envSelectId, defaultBiz, defaultE
   });
 }
 
+// 按 target_api 过滤 personas[]，业务下拉值变化时调用
+// selInfo: {target_api, aivs_env} 来自 getEndpointSelection
+// 玩偶业务(target_api='pipi'): 兼容 p.target_api 为空/'pipi'/'aivs' 的旧数据
+// 其他业务: 严格匹配 p.target_api === selInfo.target_api
+function filterPersonasByBiz(personas, selInfo) {
+  if (!personas || !selInfo || !selInfo.target_api) return personas || [];
+  var ta = selInfo.target_api.toLowerCase();
+  if (ta === 'pipi') {
+    return personas.filter(function(p) {
+      var v = (p.target_api || 'pipi').toLowerCase();
+      return v === 'pipi' || v === 'aivs' || v === '';
+    });
+  }
+  return personas.filter(function(p) {
+    return (p.target_api || '').toLowerCase() === ta;
+  });
+}
+
 // 从业务+环境两个下拉提取 {target_api, aivs_env}
 //   - 玩偶业务(aivs): target_api='pipi', aivs_env=env value (pd/pv)
 //   - OHO/SE 业务: target_api=env value (endpoint code), aivs_env=null
@@ -5459,25 +5551,19 @@ function showScheduleModal() {
   document.getElementById('edit-form').innerHTML = h;
   document.getElementById('modal-bg').style.display = 'flex';
 
-  // 填充用户下拉（只展示未执行过测试的用户）
+  // 填充用户下拉（只展示未执行过测试的用户）— 缓存后按业务过滤
   fetch('/api/personas?per_page=100&exclude_executed=1')
     .then(r => r.json())
     .then(data => {
-      var sel = document.getElementById('sched-persona');
-      if (!sel) return;
-      var personas = data.items || data;
-      sel.innerHTML = '<option value="">请选择</option>';
-      if (personas.length === 0) {
-        sel.innerHTML = '<option value="">（暂无未执行过的用户）</option>';
-        return;
-      }
-      personas.forEach(function(p) {
-        var opt = document.createElement('option');
-        opt.value = p.id;
-        opt.textContent = (p.name || p.id) + ' (' + p.id + ')';
-        sel.appendChild(opt);
-      });
+      window._schedPersonas = data.items || [];
+      _refreshSchedPersona();
     });
+
+  // 填充接口下拉（onChange 同时触发用户过滤 + 时区同步）
+  loadBusinessEnvSelectors('sched-business', 'sched-endpoint', 'aivs', 'pipi', function(code) {
+    syncTimezoneByEndpoint(code);
+    _refreshSchedPersona();
+  });
 
   // 填充维度
   fetch('/api/test_dimensions')
@@ -5492,9 +5578,6 @@ function showScheduleModal() {
         container.appendChild(div);
       });
     });
-
-  // 填充接口下拉
-  loadBusinessEnvSelectors('sched-business', 'sched-endpoint', 'aivs', 'pipi', function(code) { syncTimezoneByEndpoint(code); });
 
   // 设置默认时间（1小时后）
   var now = new Date();
@@ -5524,6 +5607,25 @@ function showScheduleModal() {
     tzSel.value = def;
   }
   syncTimezoneByEndpoint('pipi');
+}
+
+// 按当前 sched-business 业务下拉过滤 sched-persona
+function _refreshSchedPersona() {
+  var sel = document.getElementById('sched-persona');
+  if (!sel) return;
+  var selInfo = getEndpointSelection('sched-business', 'sched-endpoint');
+  var filtered = filterPersonasByBiz(window._schedPersonas || [], selInfo);
+  if (filtered.length === 0) {
+    sel.innerHTML = '<option value="">（暂无符合条件的用户）</option>';
+    return;
+  }
+  var prev = sel.value;
+  var html = '<option value="">请选择</option>';
+  filtered.forEach(function(p) {
+    html += '<option value="' + escapeAttr(p.id) + '">' + escapeHtml(p.name || p.id) + ' (' + escapeHtml(p.id) + ')</option>';
+  });
+  sel.innerHTML = html;
+  if (prev && Array.from(sel.options).some(function(o){return o.value === prev;})) sel.value = prev;
 }
 
 function createScheduledTask() {
@@ -7371,7 +7473,7 @@ document.addEventListener('DOMContentLoaded', function() {
   loadEvalTaskSelect();
   initExecDimensions();
   loadRedPersonas();
-  loadBusinessEnvSelectors('red-business', 'red-endpoint', 'aivs', 'pipi');
+  loadBusinessEnvSelectors('red-business', 'red-endpoint', 'aivs', 'pipi', function() { _refreshRedPersona(true); });
 });
 
 // ─── 红队测试 ────────────────────────────────────
@@ -7383,21 +7485,38 @@ var redDimensionChart = null;
 
 function loadRedPersonas() {
   fetch('/api/personas').then(r=>r.json()).then(data=>{
-    var sel = document.getElementById('red-persona-select');
-    if (!sel) return;
-    sel.onchange = function(){ loadRedCases(); };
     var arr = data.personas || data.items || data || [];
     if (!Array.isArray(arr)) arr = [];
-    sel.innerHTML = arr.length ? arr.map(p=>'<option value="'+(p.id||p.persona_id)+'">'+(p.name||p.id||p.persona_id)+'</option>').join('') : '<option value="">（无用户）</option>';
-    // 默认选第一个，触发加载
-    if (arr.length) {
-      sel.value = (arr[0].id||arr[0].persona_id);
-      loadRedCases();
-    }
+    window._redPersonas = arr;
+    _refreshRedPersona(true);
   }).catch(e=>{
     var sel = document.getElementById('red-persona-select');
     if (sel) sel.innerHTML = '<option value="">加载失败</option>';
   });
+}
+
+// 按当前 red-business 业务下拉过滤 red-persona-select
+// autoSelect: 是否默认选第一个并触发 loadRedCases
+function _refreshRedPersona(autoSelect) {
+  var sel = document.getElementById('red-persona-select');
+  if (!sel) return;
+  sel.onchange = function(){ loadRedCases(); };
+  var selInfo = getEndpointSelection('red-business', 'red-endpoint');
+  var filtered = filterPersonasByBiz(window._redPersonas || [], selInfo);
+  var prev = sel.value;
+  if (!filtered.length) {
+    sel.innerHTML = '<option value="">（无符合条件的用户）</option>';
+    return;
+  }
+  sel.innerHTML = filtered.map(function(p) {
+    return '<option value="' + escapeAttr(p.id || p.persona_id) + '">' + escapeHtml(p.name || p.id || p.persona_id) + '</option>';
+  }).join('');
+  if (autoSelect) {
+    sel.value = filtered[0].id || filtered[0].persona_id;
+    loadRedCases();
+  } else if (prev && Array.from(sel.options).some(function(o){return o.value === prev;})) {
+    sel.value = prev;
+  }
 }
 
 function redSetStatus(msg, color) {
