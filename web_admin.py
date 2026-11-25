@@ -12165,10 +12165,11 @@ def create_scheduled_task():
         return jsonify({"error": "scheduled_at is required"}), 400
 
     # timezone：OHO 北美任务按任务时区调度，默认 Asia/Shanghai
-    from zoneinfo import ZoneInfo
+    # 用 pytz 兼容 Python 3.6（zoneinfo 是 3.9+）
+    import pytz
     tz_name = (data.get("timezone") or "Asia/Shanghai").strip()
     try:
-        tz = ZoneInfo(tz_name)
+        tz = pytz.timezone(tz_name)
     except Exception:
         return jsonify({"error": f"invalid timezone: {tz_name}"}), 400
 
@@ -12431,7 +12432,7 @@ def _scheduler_loop():
     """后台调度循环，每 60 秒检查一次"""
     global _scheduler_running
     from datetime import datetime, timezone, timedelta
-    from zoneinfo import ZoneInfo
+    import pytz
     import time
 
     print("[SCHEDULER] Starting scheduler loop...", flush=True)
@@ -12469,9 +12470,9 @@ def _scheduler_loop():
                 task = row_to_dict(task)
                 tz_name = task.get("timezone") or "Asia/Shanghai"
                 try:
-                    tz = ZoneInfo(tz_name)
+                    tz = pytz.timezone(tz_name)
                 except Exception:
-                    tz = ZoneInfo("Asia/Shanghai")
+                    tz = pytz.timezone("Asia/Shanghai")
                 try:
                     scheduled_dt = datetime.strptime(str(task["scheduled_at"]), "%Y-%m-%d %H:%M:%S").replace(tzinfo=tz)
                 except Exception:
