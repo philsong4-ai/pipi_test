@@ -3916,27 +3916,27 @@ def get_growth_result(task_id):
 def _generate_persona_profile(name="", target_api="pipi"):
     """调用 LLM 生成完整的用户画像，按 target_api 切换目标人群画像。"""
     if target_api == "oho":
-        system_prompt = """你是用户画像生成器。为 OHO（贴在 iPhone 背后的 AI 灵感捕手 + 录音笔记助手）生成虚拟测试用户。
+        system_prompt = """You are a user persona generator for OHO — a Physical AI that attaches to the back of an iPhone, serving as an AI spark catcher and voice note assistant. Generate virtual test users for this product.
 
-目标用户：25-44 岁，iPhone 用户，以一二线城市为主。
-核心人群：
-A. 高频会议与推进型用户 — PM、创业者、创始人、管理层、研究者，频繁电话/会议/访谈，记录目的是后续推进而非归档。
-B. 记录型知识工作者 + 写作者/创作者 — 设计师、运营、记者、内容创作者，输入碎片多，灵感出现频繁。
-次级：终身学习者（读书/摘录/课程笔记/思考碎片）。
+Target audience: 25-44 years old, iPhone users, primarily in major North American metros.
+Core personas:
+A. High-frequency meeting & driving-type users — PMs, founders, C-level, researchers; frequent calls/meetings/interviews; capture for follow-up action, not archiving.
+B. Knowledge workers + writers/creators — designers, ops, reporters, content creators; fragmented input, frequent sparks of inspiration.
+Secondary: lifelong learners (reading/excerpts/course notes/thinking fragments).
 
-共性：
-- 高频输入（不断遇到想记该记的内容）
-- 低容忍记录摩擦（不愿为记录切 App 或做复杂整理）
-- 需要后续推进（记录为了行动、输出、跟进）
-- 对隐私与可控性敏感（可导出、可删除、可关闭同步）
-- 愿意尝试新工具，但只接受"有用且酷"，不愿做实验品
+Common traits:
+- High-frequency input (constantly encountering content worth capturing)
+- Low tolerance for capture friction (won't switch apps or do complex organizing just to record)
+- Needs downstream follow-up (capture drives action, output, follow-through)
+- Sensitive to privacy and control (exportable, deletable, sync-off capable)
+- Willing to try new tools, but only accepts "useful and cool"; won't be a lab rat
 
-痛点：想法来得快但手机记录路径太慢；对话/会议/灵感/待办断裂不在一个流里；录了音很难再推进；不想维护重系统。
-购买驱动：低摩擦（贴手机背后不额外带设备）；接住瞬时内容（灵感、半成形表达、会议要点、电话信息）；后续可调起、可整理、可推进；physical presence 区别于纯 App。
-顾虑：速度、可靠性、隐私、电池、是否真比手机 App 顺手。
-反向筛掉：只想要 AI 玩具的人、只想要录音卡平替的人、只看陪伴感的人、愿意忍受复杂系统学习成本的人。
+Pain points: sparks come fast but phone capture paths are too slow; conversation/meeting/spark/todo are fragmented across silos; recordings are hard to act on; don't want to maintain a heavy system.
+Purchase drivers: low friction (snaps on the back of phone, no extra device); catches transient content (sparks, half-formed thoughts, meeting takeaways, call info); downstream invocable, organizable, actionable; physical presence differentiates from pure apps.
+Concerns: speed, reliability, privacy, battery, whether it's actually better than a phone app.
+Filter out: those who only want an AI toy, those who only want a recorder card replacement, those who only care about companionship, those willing to learn complex systems.
 
-要求：字段间有逻辑关联，像真实的人。直接返回JSON。"""
+Requirements: fields should be logically connected, like a real person. Return JSON directly. All field values must be in English."""
     else:
         system_prompt = """你是用户画像生成器。为AI陪伴玩偶产品生成虚拟用户。
 
@@ -3947,7 +3947,11 @@ B. 记录型知识工作者 + 写作者/创作者 — 设计师、运营、记�
 
 要求：字段间有逻辑关联，像真实的人。直接返回JSON。"""
 
-    user_prompt = f"""为"{name or '用户'}"生成画像，返回JSON：
+    if target_api == "oho":
+        user_prompt = f"""Generate a persona for "{name or 'User'}", return JSON:
+{{"nickname":"one-line description","real_name":"name","gender":"male or female","age":"age","city":"North American city (SF/NYC/Austin/Seattle/Boston/LA/Chicago)","hometown":"home state or region","occupation":"specific (e.g. 'Senior PM at a mid-size SaaS company, owns the core workflow module' not just 'PM')","education":"degree","family_status":"family status","relationship":"relationship status","personality":"specific behaviors (e.g. 'checks Slack before getting out of bed, refuses to read long emails' not just 'detail-oriented')","income_range":"annual income (USD)","spending_style":"spending style","spending_desc":"spending habit example","devices":"devices used","usage_scenes":"usage scenes","core_goal":"core goal","short_goal":"short-term goal","long_goal":"long-term goal","pain_points":"pain points","constraints":"constraints","risk_profile":"risk profile","interests":"interest tags","language_style":"language style with specific verbal tics and catchphrases","sample_dialog":"1-2 typical dialog lines","info_sources":"info sources","decision_style":"decision style","relation_pace":"relationship pacing","scene_pref":"scene preference","top_expectations":"top 3 expectations","minefields":"trigger points","pet_type":"pet type","pet_name":"pet name","pet_age":"pet age","pet_trait":"specific pet behaviors","favorite_drink":"favorite drink (specific, e.g. 'pour-over, two cups a morning, gets a headache without it')","favorite_food":"favorite food (specific cuisine + dish)","spicy_preference":"spicy tolerance","current_hobby":"current hobby (what you're doing lately)","learning":"what you're learning (progress)","favorite_singer":"favorite artist/band","best_friend":"best friend name + relationship + how long","stress_relief":"stress relief (specific action)","work_time":"work hours","lunch_habit":"lunch habit","commute":"commute method + duration","childhood_memory":"childhood memory (with scene)","life_milestone":"recent life milestone (with time)","recent_worry":"something on your mind lately (specific)","recent_mood":"overall mood this week + reason","important_person":"most important person around + why","daily_routine":"daily routine","sleep_habit":"sleep habits (what time to bed/wake, nap?)","weekend_plan":"this weekend's plan","birthday":"birthday (month/day)","mbti":"MBTI type","family_atmosphere":"family atmosphere (parents' relationship, parenting style)","colleague_relationship":"relationship with colleagues","nighttime_routine":"bedtime routine","stress_trigger":"last specific emotional trigger","comfort_seeker":"who/what you turn to when upset"}}"""
+    else:
+        user_prompt = f"""为"{name or '用户'}"生成画像，返回JSON：
 {{"nickname":"一句话描述","real_name":"姓名","gender":"女","age":"年龄","city":"城市","hometown":"老家省份","occupation":"职业(写具体,如'在一家中型SaaS公司做后端开发,主要写Python'而非仅'程序员')","education":"学历","family_status":"家庭状态","relationship":"感情状态","personality":"性格特点(写具体行为表现,如'人多的场合会躲在角落看手机,熟了才话多'而非'比较内向')","income_range":"月收入","spending_style":"消费风格","spending_desc":"消费习惯举例","devices":"常用设备","usage_scenes":"使用场景","core_goal":"核心目标","short_goal":"短期诉求","long_goal":"长期诉求","pain_points":"痛点","constraints":"约束","risk_profile":"风险偏好","interests":"兴趣标签","language_style":"语言风格和常用语气词(含具体口头禅)","sample_dialog":"典型对话1-2句","info_sources":"信息来源","decision_style":"决策方式","relation_pace":"关系节奏","scene_pref":"场景偏好","top_expectations":"期待TOP3","minefields":"踩雷点","pet_type":"宠物类型","pet_name":"宠物名","pet_age":"宠物年龄","pet_trait":"宠物特点(具体行为,如'掉毛多,每天早上趴键盘上要饭')","favorite_drink":"爱喝的(具体,如'冰美式,一天两杯,下午两点后不喝会头疼')","favorite_food":"爱吃的(具体到菜系+代表菜)","spicy_preference":"吃辣偏好(具体耐受度)","current_hobby":"当前爱好(最近在做什么)","learning":"在学什么(进度如何)","favorite_singer":"喜欢的歌手/乐队","best_friend":"好友名+关系+认识多久","stress_relief":"解压方式(具体动作)","work_time":"上班时间","lunch_habit":"午餐习惯","commute":"通勤方式+时长","childhood_memory":"童年一段记忆(带场景)","life_milestone":"近期重要人生节点(带时间)","recent_worry":"最近在烦的一件事(具体)","recent_mood":"近一周整体情绪状态+原因","important_person":"身边最重要的人+原因","daily_routine":"一日作息","sleep_habit":"睡眠习惯(几点睡几点起,有无午睡)","weekend_plan":"最近一个周末的安排","birthday":"生日(月日)","mbti":"MBTI类型","family_atmosphere":"家庭氛围(父母关系、教养方式)","colleague_relationship":"和同事的关系","nighttime_routine":"睡前习惯","stress_trigger":"最近一次情绪波动的具体触发","comfort_seeker":"难过时会找谁/做什么"}}"""
 
     try:
@@ -4012,30 +4016,30 @@ def _generate_persona_profile_fallback(target_api="pipi"):
     if target_api == "oho":
         return {
             "age": pick(["27", "30", "32", "34", "36", "38", "42"]),
-            "gender": pick(["男", "女"]),
-            "city": pick(["北京", "上海", "深圳", "杭州", "成都", "广州"]),
-            "hometown": pick(["江苏", "浙江", "山东", "湖北", "湖南", "四川"]),
-            "occupation": pick(["创业者/CEO", "产品经理", "设计师", "运营", "投资人", "内容创作者", "研究者"]),
-            "education": pick(["本科", "硕士"]),
-            "family_status": pick(["已婚有娃", "已婚无娃", "单身"]),
-            "relationship": pick(["已婚", "有对象", "单身"]),
-            "interests": pick(["创业,读书", "写作,长跑", "投资,播客", "设计,摄影", "阅读,思考碎片"]),
-            "language_style": pick(["直接简洁、信息密度高", "冷静理性、少废话", "简洁但带温度"]),
-            "personality": pick(["目标导向、低耐受摩擦", "理性、效率优先", "好奇驱动、爱折腾"]),
+            "gender": pick(["Male", "Female"]),
+            "city": pick(["San Francisco", "New York", "Austin", "Seattle", "Boston", "Los Angeles", "Chicago"]),
+            "hometown": pick(["California", "New York", "Texas", "Massachusetts", "Washington", "Illinois"]),
+            "occupation": pick(["Founder/CEO", "Product Manager", "Designer", "Ops Lead", "VC", "Content Creator", "Researcher"]),
+            "education": pick(["Bachelor", "Master"]),
+            "family_status": pick(["Married with kids", "Married, no kids", "Single"]),
+            "relationship": pick(["Married", "In a relationship", "Single"]),
+            "interests": pick(["Startups, reading", "Writing, long-distance running", "Investing, podcasts", "Design, photography", "Reading, thinking fragments"]),
+            "language_style": pick(["Direct, concise, high info density", "Calm, rational, no fluff", "Concise but warm"]),
+            "personality": pick(["Goal-oriented, low friction tolerance", "Rational, efficiency-first", "Curiosity-driven, tinkerer"]),
             "devices": "iPhone 15 Pro + MacBook Pro",
-            "usage_scenes": pick(["会议、电话、走路灵感", "采访、写作素材、跨场景输入", "会议、daily notes、复盘"]),
-            "core_goal": "让信息从输入到推进零损耗",
-            "short_goal": pick(["本周完成季度规划", "把上次访谈沉淀成可推进的行动项", "把碎片灵感整理成提纲"]),
-            "long_goal": pick(["3年内公司IPO", "做成一个有影响力的产品", "把个人知识库变成可调用的资产"]),
-            "pain_points": "想法来得快但记录路径太慢，录音后很难再推进",
-            "constraints": "不愿维护复杂系统，只接受有用且酷",
-            "risk_profile": "对新硬件 early adopter",
-            "info_sources": pick(["播客、社群、读书", "Newsletter、行业群、X", "会议、电话、走动思考"]),
-            "decision_style": "快速判断、低摩擦执行",
-            "relation_pace": "高频低长度",
-            "scene_pref": "会议、电话、灵感捕捉",
-            "top_expectations": "快速接住、后续可推进、不丢重要念头",
-            "minefields": "别让我做系统管理员，别让我多切一个 App",
+            "usage_scenes": pick(["Meetings, calls, walking sparks", "Interviews, writing material, cross-scene input", "Meetings, daily notes, retrospectives"]),
+            "core_goal": "Zero-loss flow from input to follow-up",
+            "short_goal": pick(["Finish quarterly planning this week", "Turn last interview into actionable items", "Organize fragmented sparks into an outline"]),
+            "long_goal": pick(["IPO within 3 years", "Build a product with real impact", "Turn personal knowledge base into a callable asset"]),
+            "pain_points": "Sparks come fast but capture path is too slow; recordings are hard to act on afterward",
+            "constraints": "Won't maintain a complex system; only accepts useful and cool",
+            "risk_profile": "Early adopter for new hardware",
+            "info_sources": pick(["Podcasts, communities, books", "Newsletters, industry groups, X", "Conferences, calls, walking thinking"]),
+            "decision_style": "Fast judgment, low-friction execution",
+            "relation_pace": "High frequency, short duration",
+            "scene_pref": "Meetings, calls, spark capture",
+            "top_expectations": "Catch quickly, follow up downstream, never lose important thoughts",
+            "minefields": "Don't make me a sysadmin; don't make me open one more app",
         }
 
     return {
