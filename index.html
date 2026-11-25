@@ -444,7 +444,7 @@ body{background:#f5f5f7;color:#1d1d1f}
             <label style="font-size:12px;color:#86868b;display:block;margin-bottom:2px">轮数 n</label>
             <input id="stress-n" type="number" value="10" min="1" max="1000" style="width:100%;padding:6px 8px;font-size:13px;border:1px solid #d2d2d7;border-radius:6px">
           </div>
-          <div>
+          <div id="stress-device-wrap">
             <label id="stress-device-label" style="font-size:12px;color:#86868b;display:block;margin-bottom:2px">device_id <span style="color:#86868b;font-weight:normal">(玩偶必填)</span></label>
             <input id="stress-device" value="998149091" style="width:100%;padding:6px 8px;font-size:13px;border:1px solid #d2d2d7;border-radius:6px">
           </div>
@@ -1000,8 +1000,8 @@ function _loadTabData(tabName) {
     loadStressTaskList();
     loadBusinessEnvSelectors('stress-biz', 'stress-env', 'aivs', 'pd', function(target_api, aivs_env, sel) {
       var isAivs = (sel && sel.target_api === 'pipi') || target_api === 'pipi';
-      var lbl = document.getElementById('stress-device-label');
-      if (lbl) lbl.innerHTML = isAivs ? 'device_id <span style="color:#86868b;font-weight:normal">(玩偶必填)</span>' : 'user_id <span style="color:#86868b;font-weight:normal">(可空, 默认 stress_task_id)</span>';
+      var wrap = document.getElementById('stress-device-wrap');
+      if (wrap) wrap.style.display = isAivs ? '' : 'none';
     });
   }
   if (tabName === 'growth') { refreshGrowthTasks(); }
@@ -3546,14 +3546,18 @@ var _stressPollTimer = null;
 function startStressTask() {
   var queries = document.getElementById('stress-queries').value.trim();
   var n = parseInt(document.getElementById('stress-n').value) || 10;
-  var deviceId = document.getElementById('stress-device').value.trim();
   if (!queries) { alert('请输入至少一条 query'); return; }
 
   var sel = getEndpointSelection('stress-biz', 'stress-env');
   var isAivs = sel.target_api === 'pipi';
-  if (isAivs && !deviceId) { alert('玩偶业务需要 device_id'); return; }
+  var deviceId = '';
+  if (isAivs) {
+    deviceId = document.getElementById('stress-device').value.trim();
+    if (!deviceId) { alert('玩偶业务需要 device_id'); return; }
+  }
 
-  var payload = {queries: queries, n: n, device_id: deviceId || 'stress_' + Date.now()};
+  var payload = {queries: queries, n: n};
+  if (isAivs) { payload.device_id = deviceId; }
   if (sel.target_api) { payload.target_api = sel.target_api; }
   if (sel.aivs_env) { payload.aivs_env = sel.aivs_env; payload.env = sel.aivs_env; }
 

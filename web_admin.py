@@ -12797,7 +12797,7 @@ def _stress_worker(task_id, user_id, resume=False):
         queries = config.get("queries", [])
         n = int(config.get("n", 1))
         env = config.get("env", "preview")
-        device_id = config.get("device_id", "998149091")
+        device_id = config.get("device_id") or ""
         target_api = (config.get("target_api") or "pipi").lower()
         # aivs_env 仅玩偶业务(aivs 协议)生效,记录到 threading.local
         aivs_env = config.get("aivs_env") or env
