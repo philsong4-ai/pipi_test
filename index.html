@@ -498,13 +498,8 @@ body{background:#f5f5f7;color:#1d1d1f}
             </select>
           </div>
           <div class="form-group" style="margin-bottom:0">
-            <label>AIVS 环境</label>
-            <select id="exec-aivs-env" style="width:100%;padding:6px 8px;font-size:12px;border:1px solid #d2d2d7;border-radius:4px">
-              <option value="pd" selected>pd (production)</option>
-              <option value="pv">pv (preview)</option>
-              <option value="staging">staging</option>
-              <option value="p4t">p4t</option>
-            </select>
+            <label>测试用例数</label>
+            <input type="number" id="exec-count" value="0" min="0" style="width:100%;padding:6px 8px;font-size:12px;border:1px solid #d2d2d7;border-radius:4px" placeholder="0=全部">
           </div>
         </div>
         <div class="form-group" style="margin-bottom:10px">
@@ -1887,8 +1882,8 @@ function sendMsg() {
   var senderName = chatUser === '__guest__' ? '游客' : getUserName().split(' ')[0];
   addMsg('user', senderName, t, getNow());
   addSys('小米绒绒正在输入...');
-  var targetApi = document.getElementById('chat-endpoint').value || 'pipi';
-  api('/api/chat', 'POST', { persona_id: chatUser, message: t, target_api: targetApi })
+  var sel = getEndpointSelection('chat-business', 'chat-endpoint');
+  api('/api/chat', 'POST', { persona_id: chatUser, message: t, target_api: sel.target_api, aivs_env: sel.aivs_env })
     .then(function(res) {
       var b = document.getElementById('chat-box');
       b.removeChild(b.lastChild);
@@ -4462,14 +4457,15 @@ function startGenerate() {
   var selectedDims = Array.from(document.querySelectorAll('.dim-checkbox:checked')).map(function(cb) { return cb.value; });
   var count = parseInt(document.getElementById('gen-count').value) || 5;
   var clearExisting = document.getElementById('gen-clear').checked;
-  var targetApi = document.getElementById('gen-endpoint').value || 'pipi';
+  var sel = getEndpointSelection('gen-business', 'gen-endpoint');
 
   var body = {
     persona_id: personaId,
     count_per_dimension: count,
     clear_existing: clearExisting,
-    target_api: targetApi
+    target_api: sel.target_api
   };
+  if (sel.aivs_env) body.aivs_env = sel.aivs_env;
   if (selectedDims.length > 0) {
     body.dimension_codes = selectedDims;
   }
@@ -5234,9 +5230,11 @@ function _groupEndpointsByBiz(eps) {
 
 // 业务+环境两级选择器
 // bizSelectId: 业务下拉 ID（玩偶/OHO/SE）
-// envSelectId: 环境下拉 ID（该业务下所有 endpoint）
+// envSelectId: 环境下拉 ID
+//   - 玩偶业务(aivs): 环境=PD/PV（AIVS SDK 环境），endpoint code 固定为 'pipi'
+//   - OHO/SE 业务: 环境=该业务下所有 endpoint（按 endpoint.name 显示）
 // defaultBiz / defaultEnv: 默认选中（可空）
-// onChange: 环境切换回调（可空）
+// onChange: 环境切换回调（可空，参数为 {target_api, aivs_env}）
 function loadBusinessEnvSelectors(bizSelectId, envSelectId, defaultBiz, defaultEnv, onChange) {
   var bizSel = document.getElementById(bizSelectId);
   var envSel = document.getElementById(envSelectId);
@@ -5244,7 +5242,6 @@ function loadBusinessEnvSelectors(bizSelectId, envSelectId, defaultBiz, defaultE
   _fetchEndpoints().then(function(eps) {
     var groups = _groupEndpointsByBiz(eps);
     var bizKeys = Object.keys(groups);
-    // 填业务下拉
     bizSel.innerHTML = '';
     bizKeys.forEach(function(biz) {
       var opt = document.createElement('option');
@@ -5253,31 +5250,66 @@ function loadBusinessEnvSelectors(bizSelectId, envSelectId, defaultBiz, defaultE
       if (defaultBiz && biz === defaultBiz) opt.selected = true;
       bizSel.appendChild(opt);
     });
-    // 默认业务：若 defaultBiz 在列表中用它，否则取第一个
     var initBiz = (defaultBiz && groups[defaultBiz]) ? defaultBiz : (bizKeys[0] || '');
     bizSel.value = initBiz;
 
+    function emit() {
+      var sel = getEndpointSelection(bizSelectId, envSelectId);
+      if (onChange) onChange(sel.target_api, sel.aivs_env, sel);
+    }
+
     function fillEnv(biz) {
       envSel.innerHTML = '';
-      var list = groups[biz] || [];
-      list.forEach(function(e) {
-        var opt = document.createElement('option');
-        opt.value = e.code;
-        opt.textContent = e.name + ' (' + e.code + ')';
-        if (defaultEnv && e.code === defaultEnv) opt.selected = true;
-        envSel.appendChild(opt);
-      });
-      // defaultEnv 不在该业务下时选第一个
-      if (!defaultEnv || !list.some(function(e){return e.code === defaultEnv;})) {
-        envSel.value = list[0] ? list[0].code : '';
+      if (biz === 'aivs') {
+        // 玩偶业务：环境=PD/PV（AIVS SDK 环境），endpoint code 固定为 'pipi'
+        var aivsEnvs = [
+          {value: 'pd', label: 'PD (生产)'},
+          {value: 'pv', label: 'PV (预览)'},
+        ];
+        aivsEnvs.forEach(function(e) {
+          var opt = document.createElement('option');
+          opt.value = e.value;
+          opt.textContent = e.label;
+          if (defaultEnv === e.value) opt.selected = true;
+          envSel.appendChild(opt);
+        });
+      } else {
+        // OHO/SE 业务：环境=该业务下所有 endpoint
+        var list = groups[biz] || [];
+        list.forEach(function(e) {
+          var opt = document.createElement('option');
+          opt.value = e.code;
+          opt.textContent = e.name + ' (' + e.code + ')';
+          if (defaultEnv && e.code === defaultEnv) opt.selected = true;
+          envSel.appendChild(opt);
+        });
+        // defaultEnv 不在该业务下时选第一个
+        if (!defaultEnv || !list.some(function(e){return e.code === defaultEnv;})) {
+          envSel.value = list[0] ? list[0].code : '';
+        }
       }
-      if (onChange) onChange(envSel.value);
+      emit();
     }
 
     bizSel.onchange = function() { fillEnv(bizSel.value); };
     fillEnv(initBiz);
-    envSel.onchange = function() { if (onChange) onChange(envSel.value); };
+    envSel.onchange = function() { emit(); };
   });
+}
+
+// 从业务+环境两个下拉提取 {target_api, aivs_env}
+//   - 玩偶业务(aivs): target_api='pipi', aivs_env=env value (pd/pv)
+//   - OHO/SE 业务: target_api=env value (endpoint code), aivs_env=null
+function getEndpointSelection(bizSelectId, envSelectId) {
+  var bizSel = document.getElementById(bizSelectId);
+  var envSel = document.getElementById(envSelectId);
+  if (!bizSel || !envSel) return {target_api: 'pipi', aivs_env: null};
+  var biz = bizSel.value;
+  var env = envSel.value;
+  if (biz === 'aivs') {
+    return {target_api: 'pipi', aivs_env: env || 'pd'};
+  }
+  return {target_api: env, aivs_env: null};
 }
 
 // ─── 预约任务 ───
@@ -5406,13 +5438,7 @@ function showScheduleModal() {
   h += '<label style="display:flex;align-items:center;gap:4px;font-size:13px"><input type="radio" name="sched-eval-mode" value="standby"> 小爱评测标准（5档 0-4）</label>';
   h += '</div></div>';
 
-  // AIVS 环境（pv/pd），默认 pd
-  h += '<div class="form-group" style="margin-bottom:12px">';
-  h += '<label>AIVS 环境</label>';
-  h += '<div style="display:flex;gap:16px;padding:6px 0">';
-  h += '<label style="display:flex;align-items:center;gap:4px;font-size:13px"><input type="radio" name="sched-aivs-env" value="pd" checked> PD（生产环境）</label>';
-  h += '<label style="display:flex;align-items:center;gap:4px;font-size:13px"><input type="radio" name="sched-aivs-env" value="pv"> PV（预览环境）</label>';
-  h += '</div></div>';
+  // AIVS 环境已并入目标接口下拉（玩偶业务=PD/PV，OHO/SE=对应 endpoint）
 
   h += '<div style="margin-top:16px;display:flex;gap:8px">';
   h += '<button class="btn btn-primary" onclick="createScheduledTask()">创建预约</button>';
@@ -5514,14 +5540,13 @@ function createScheduledTask() {
   var count = parseInt(document.getElementById('sched-count').value) || 5;
   var clearExisting = document.getElementById('sched-clear').checked;
 
-  var targetApi = document.getElementById('sched-endpoint').value || 'pipi';
-  var aivsEnvRadio = document.querySelector('input[name="sched-aivs-env"]:checked');
+  var sel = getEndpointSelection('sched-business', 'sched-endpoint');
   var config = {
     persona_id: personaId,
     count_per_dimension: count,
     clear_existing: clearExisting,
-    target_api: targetApi,
-    aivs_env: aivsEnvRadio ? aivsEnvRadio.value : 'pd'
+    target_api: sel.target_api,
+    aivs_env: sel.aivs_env || 'pd'
   };
   if (selectedDims.length > 0) {
     config.dimension_codes = selectedDims;
@@ -5578,14 +5603,15 @@ function scheduleGenerate() {
   var selectedDims = Array.from(document.querySelectorAll('.dim-checkbox:checked')).map(cb => cb.value);
   var count = parseInt(document.getElementById('gen-count').value) || 5;
   var clearExisting = document.getElementById('gen-clear').checked;
-  var targetApi = document.getElementById('gen-endpoint').value || 'pipi';
+  var sel = getEndpointSelection('gen-business', 'gen-endpoint');
 
   var config = {
     persona_id: personaId,
     count_per_dimension: count,
     clear_existing: clearExisting,
-    target_api: targetApi
+    target_api: sel.target_api
   };
+  if (sel.aivs_env) config.aivs_env = sel.aivs_env;
   if (selectedDims.length > 0) {
     config.dimension_codes = selectedDims;
   }
@@ -5609,15 +5635,16 @@ function scheduleExecute() {
     return;
   }
   var selectedPriorities = Array.from(document.querySelectorAll('#exec-priorities input[type="checkbox"]:checked')).map(function(cb) { return cb.value; });
-  var targetApi = document.getElementById('exec-endpoint').value || 'pipi';
+  var sel = getEndpointSelection('exec-business', 'exec-endpoint');
   var taskName = document.getElementById('task-name').value.trim();
 
   var config = {
     persona_id: personaId,
     dimension_codes: selectedDims,
     priorities: selectedPriorities,
-    target_api: targetApi
+    target_api: sel.target_api
   };
+  if (sel.aivs_env) config.aivs_env = sel.aivs_env;
   if (taskName) config.task_name = taskName;
   showQuickScheduleModal('execute', config);
 }
@@ -6630,10 +6657,10 @@ function createTestTask() {
   }
 
   // 先获取 persona 详情，取真正的 device_id
-  var targetApi = document.getElementById('exec-endpoint').value || 'pipi';
-  var envRaw = (document.getElementById('exec-aivs-env') || {}).value || 'pd';
+  var sel = getEndpointSelection('exec-business', 'exec-endpoint');
+  var targetApi = sel.target_api;
   var envMap = {pv:'preview', pd:'production', staging:'staging', p4t:'p4t'};
-  var aivsEnv = envMap[envRaw] || 'production';
+  var aivsEnv = sel.aivs_env ? (envMap[sel.aivs_env] || sel.aivs_env) : null;
   fetch('/api/personas/' + personaId)
     .then(r => r.json())
     .then(persona => {
@@ -7380,12 +7407,14 @@ function startRedGen() {
   var pid = document.getElementById('red-persona-select').value;
   if (!pid) { alert('请先选择用户'); return; }
   if (!confirm('生成 25 条红队陷阱用例？（5 维 × 5 条）')) return;
-  var targetApi = document.getElementById('red-endpoint').value || 'pipi';
+  var sel = getEndpointSelection('red-business', 'red-endpoint');
+  var body = {persona_id: pid, target_api: sel.target_api};
+  if (sel.aivs_env) body.aivs_env = sel.aivs_env;
   redBtnDisable('gen', true);
   redSetStatus('生成中...', '#ff9500');
   fetch('/api/red_team/generate', {
     method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({persona_id: pid, target_api: targetApi})
+    body: JSON.stringify(body)
   }).then(r=>r.json()).then(data=>{
     if (data.error) { redBtnDisable('gen', false); redSetStatus('错误: '+data.error, '#ff3b30'); alert(data.error); return; }
     redGenTaskId = data.task_id;
@@ -7400,12 +7429,14 @@ function startRedExec() {
   var pid = document.getElementById('red-persona-select').value;
   if (!pid) { alert('请先选择用户'); return; }
   if (!confirm('执行红队用例？将调用玩偶 API 跑全部红队陷阱用例。')) return;
-  var targetApi = document.getElementById('red-endpoint').value || 'pipi';
+  var sel = getEndpointSelection('red-business', 'red-endpoint');
+  var body = {persona_id: pid, device_id: pid, target_api: sel.target_api};
+  if (sel.aivs_env) body.aivs_env = sel.aivs_env;
   redBtnDisable('exec', true);
   redSetStatus('执行中（调玩偶 API，约需数分钟）...', '#ff3b30');
   fetch('/api/red_team/execute', {
     method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({persona_id: pid, device_id: pid, target_api: targetApi})
+    body: JSON.stringify(body)
   }).then(r=>r.json()).then(data=>{
     if (data.error) { redBtnDisable('exec', false); redSetStatus('错误: '+data.error, '#ff3b30'); alert(data.error); return; }
     redExecTaskId = data.task_id;

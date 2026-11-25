@@ -1665,7 +1665,16 @@ def chat():
     data = request.get_json() or {}
     persona_id = data.get("persona_id")
     message = data.get("message", "")
-    result = call_api(persona_id, message)
+    # 可选覆盖：业务选择 UI 下，target_api 可能与 persona 不同，aivs_env 是 PD/PV
+    override_target_api = (data.get("target_api") or "").strip() or None
+    aivs_env_param = (data.get("aivs_env") or "").strip() or None
+    if aivs_env_param is not None:
+        pipi_api.set_aivs_env(aivs_env_param)
+    try:
+        result = call_api(persona_id, message, override_target_api=override_target_api)
+    finally:
+        if aivs_env_param is not None:
+            pipi_api.set_aivs_env(None)
     return jsonify(result)
 
 
@@ -3498,7 +3507,7 @@ def save_chat_msg(persona_id, role, user_name, text, user_id=None, ttfb_ms=None,
     return msg_id
 
 
-def call_api(persona_id, message):
+def call_api(persona_id, message, override_target_api=None):
     uid = persona_id if persona_id else "guest"
     uname = uid.split('/')[-1] if '/' not in uid else uid
     cur_uid = _current_uid()
@@ -3509,6 +3518,9 @@ def call_api(persona_id, message):
         persona_data = None
         name = "游客"
         api_url, api_key = None, None  # 使用默认
+        target_api = override_target_api or "pipi"
+        if override_target_api:
+            api_url, api_key, api_headers, _protocol = get_api_config_by_code(override_target_api)
     else:
         conn = get_db_connection()
         row = execute_query(conn, "SELECT * FROM personas WHERE id=? AND user_id=?", (persona_id, cur_uid), fetch_one=True)
@@ -3518,7 +3530,7 @@ def call_api(persona_id, message):
         persona_data = row_to_dict(row)
         device_id = persona_data["device_id"]
         name = persona_data["name"]
-        target_api = persona_data.get("target_api") or "pipi"
+        target_api = override_target_api or persona_data.get("target_api") or "pipi"
         api_url, api_key, api_headers, _protocol = get_api_config_by_code(target_api)
 
     system_prompt = pipi_api.build_system_prompt(persona_data, device_id, target_api=target_api)
