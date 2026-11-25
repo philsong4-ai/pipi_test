@@ -12798,17 +12798,23 @@ def _stress_worker(task_id, user_id, resume=False):
         n = int(config.get("n", 1))
         env = config.get("env", "preview")
         device_id = config.get("device_id", "998149091")
+        target_api = (config.get("target_api") or "pipi").lower()
+        # aivs_env 仅玩偶业务(aivs 协议)生效,记录到 threading.local
+        aivs_env = config.get("aivs_env") or env
 
         if not queries or n <= 0:
             _stress_update(task_id, status="failed", error_message="queries 为空或 n<=0")
             return
 
-        # 切环境
-        try:
-            pipi_api.set_aivs_env(env)
-        except Exception as e:
-            _stress_update(task_id, status="failed", error_message=f"set_aivs_env({env}) failed: {e}")
-            return
+        # 取接口配置（OHO/SE 等非 AIVS 业务需 base_url/headers/protocol）
+        api_url, api_key, api_headers, protocol = get_api_config_by_code(target_api)
+        # 玩偶业务(aivs 协议)切环境；其他业务 env 仅用于日志记录
+        if (protocol or "aivs").lower() == "aivs":
+            try:
+                pipi_api.set_aivs_env(aivs_env)
+            except Exception as e:
+                _stress_update(task_id, status="failed", error_message=f"set_aivs_env({aivs_env}) failed: {e}")
+                return
 
         total = n * len(queries)
         # resume: 从已有 result_json 加载 replies,计算起始 round_idx
@@ -12854,12 +12860,16 @@ def _stress_worker(task_id, user_id, resume=False):
                     break
                 t0 = _t.time()
                 try:
-                    result = pipi_api.call_aivs_stream(
+                    result = pipi_api.call_pipi_stream(
                         [{"role": "user", "content": query}],
                         device_id=device_id,
+                        timeout=90,
+                        api_url=api_url,
+                        api_key=api_key,
+                        extra_headers=api_headers,
+                        protocol=protocol or "aivs",
                         user_id=role_id,
                         is_new_session=(q_idx == 0),
-                        timeout=90,
                     )
                 except Exception as e:
                     result = {"full_text": "", "error": f"exception: {e}",
@@ -12940,7 +12950,7 @@ def _stress_update(task_id, status="running", progress=None, result=None, error_
 
 @app.route("/api/stress_tasks", methods=["POST"])
 def create_stress_task():
-    """创建压测任务。body: {queries, keywords, n, env, device_id}"""
+    """创建压测任务。body: {queries, keywords, n, env, device_id, target_api, aivs_env}"""
     import time as _time
     data = request.get_json() or {}
     queries_raw = data.get("queries", "")
@@ -12951,6 +12961,8 @@ def create_stress_task():
     n = max(1, min(1000, int(data.get("n", 100))))
     env = data.get("env", "preview")
     device_id = data.get("device_id", "998149091")
+    target_api = (data.get("target_api") or "pipi").lower()
+    aivs_env = (data.get("aivs_env") or env).lower()
     if not queries:
         return jsonify({"error": "queries 不能为空"}), 400
 
@@ -12963,7 +12975,8 @@ def create_stress_task():
         "INSERT INTO async_tasks (id, task_type, status, persona_id, config_json, progress_json, result_json, user_id) "
         "VALUES (%s, 'stress', 'queued', '', %s, %s, '', %s)",
         (task_id, json.dumps({"queries": queries, "n": n,
-                              "env": env, "device_id": device_id}, ensure_ascii=False),
+                              "env": env, "device_id": device_id,
+                              "target_api": target_api, "aivs_env": aivs_env}, ensure_ascii=False),
          json.dumps({"total": n * len(queries), "done": 0, "current": "queued"}, ensure_ascii=False),
          uid))
     conn.commit()

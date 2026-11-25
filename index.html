@@ -423,7 +423,7 @@ body{background:#f5f5f7;color:#1d1d1f}
 <div id="panel-stress" class="panel">
   <div class="card">
     <h3 style="font-size:16px;margin-bottom:8px">固定 query 压测</h3>
-    <p style="color:#86868b;font-size:13px;margin:0 0 16px 0">对一组 query 重复调 AIVS。n=轮数,每轮顺序遍历所有 query,轮首 new session + 换 role_id,轮内复用会话。串行执行(约 6s/次)。</p>
+    <p style="color:#86868b;font-size:13px;margin:0 0 16px 0">对一组 query 重复调指定接口。n=轮数,每轮顺序遍历所有 query,轮首 new session + 换 role_id,轮内复用会话。串行执行(约 6s/次)。</p>
 
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
       <div class="form-group" style="margin-bottom:0">
@@ -431,26 +431,25 @@ body{background:#f5f5f7;color:#1d1d1f}
         <textarea id="stress-queries" rows="5" style="width:100%;padding:8px 10px;font-size:13px;border:1px solid #d2d2d7;border-radius:6px;font-family:inherit;resize:vertical" placeholder="设置一分钟后的闹钟&#10;定一个一分钟后响的闹钟&#10;一分钟后叫我"></textarea>
       </div>
       <div class="form-group" style="margin-bottom:0">
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:flex-end;margin-bottom:8px">
           <div>
-            <label style="font-size:12px;color:#86868b;display:block;margin-bottom:2px">轮数 n</label>
-            <input id="stress-n" type="number" value="10" min="1" max="1000" style="width:80px;padding:6px 8px;font-size:13px;border:1px solid #d2d2d7;border-radius:6px">
+            <label style="font-size:12px;color:#86868b;display:block;margin-bottom:2px">业务</label>
+            <select id="stress-biz" style="width:100%;padding:6px 8px;font-size:13px;border:1px solid #d2d2d7;border-radius:6px"></select>
           </div>
           <div>
-            <label style="font-size:12px;color:#86868b;display:block;margin-bottom:2px">AIVS 环境</label>
-            <select id="stress-env" style="padding:6px 8px;font-size:13px;border:1px solid #d2d2d7;border-radius:6px">
-              <option value="preview" selected>preview (pv)</option>
-              <option value="production">production</option>
-              <option value="staging">staging</option>
-              <option value="p4t">p4t</option>
-            </select>
+            <label style="font-size:12px;color:#86868b;display:block;margin-bottom:2px">环境 / 接口</label>
+            <select id="stress-env" style="width:100%;padding:6px 8px;font-size:13px;border:1px solid #d2d2d7;border-radius:6px"></select>
+          </div>
+          <div>
+            <label style="font-size:12px;color:#86868b;display:block;margin-bottom:2px">轮数 n</label>
+            <input id="stress-n" type="number" value="10" min="1" max="1000" style="width:100%;padding:6px 8px;font-size:13px;border:1px solid #d2d2d7;border-radius:6px">
           </div>
           <div>
             <label style="font-size:12px;color:#86868b;display:block;margin-bottom:2px">device_id</label>
-            <input id="stress-device" value="998149091" style="width:120px;padding:6px 8px;font-size:13px;border:1px solid #d2d2d7;border-radius:6px">
+            <input id="stress-device" value="998149091" style="width:100%;padding:6px 8px;font-size:13px;border:1px solid #d2d2d7;border-radius:6px">
           </div>
         </div>
-        <div style="margin-top:12px;display:flex;gap:8px;align-items:center">
+        <div style="margin-top:8px;display:flex;gap:8px;align-items:center">
           <button class="btn btn-primary" onclick="startStressTask()">开始压测</button>
           <span id="stress-estimated" style="font-size:12px;color:#86868b"></span>
         </div>
@@ -997,7 +996,7 @@ function _loadTabData(tabName) {
     loadPersonas();
   }
   if (tabName === 'fixed-cases') { loadFixedCases(); loadFixedTasks(); }
-  if (tabName === 'stress') { loadStressTaskList(); }
+  if (tabName === 'stress') { loadStressTaskList(); loadBusinessEnvSelectors('stress-biz', 'stress-env', 'aivs', 'pd'); }
   if (tabName === 'growth') { refreshGrowthTasks(); }
   if (tabName === 'eval-stats') { loadEvalStats(); }
   if (tabName === 'test-report') { if (document.getElementById('report-task')) loadEvalTaskSelect(); }
@@ -3466,14 +3465,18 @@ var _stressPollTimer = null;
 function startStressTask() {
   var queries = document.getElementById('stress-queries').value.trim();
   var n = parseInt(document.getElementById('stress-n').value) || 10;
-  var env = document.getElementById('stress-env').value;
   var deviceId = document.getElementById('stress-device').value.trim();
   if (!queries) { alert('请输入至少一条 query'); return; }
   if (!deviceId) { alert('请输入 device_id'); return; }
 
+  var sel = getEndpointSelection('stress-biz', 'stress-env');
+  var payload = {queries: queries, n: n, device_id: deviceId};
+  if (sel.target_api) { payload.target_api = sel.target_api; }
+  if (sel.aivs_env) { payload.aivs_env = sel.aivs_env; payload.env = sel.aivs_env; }
+
   fetch('/api/stress_tasks', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({queries: queries, n: n, env: env, device_id: deviceId})
+    body: JSON.stringify(payload)
   }).then(r => r.json()).then(d => {
     if (d.error) { alert(d.error); return; }
     stressCurrentTaskId = d.id;
