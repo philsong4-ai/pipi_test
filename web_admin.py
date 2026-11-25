@@ -4472,19 +4472,24 @@ def _generate_messages_for_missing_fields(persona_id, categories=None, template_
             messages.append(msg)
 
     # 6. 调 LLM 生成额外自然对话消息（用 persona + 填好的字段）
-    # 把英文类别名映射为中文类别名（LLM 需要中文）
-    category_cn_map = {
-        "food": "饮食偏好", "preference": "偏好", "living": "生活", "family": "家庭",
-        "relationship": "社交关系", "work": "工作", "health": "健康", "hobby": "兴趣爱好",
-        "emotion": "情感", "pet": "宠物",
-    }
-    cn_categories = [category_cn_map[c] for c in (categories or list(all_fact_keys_by_category.keys())) if c in category_cn_map]
+    # 玩偶业务：英文类别名映射为中文类别名（LLM 需要中文）
+    # OHO 业务：保持英文类别名（LLM 走英文 prompt）
+    is_oho = (persona.get("target_api") or "").lower() == "oho"
+    if is_oho:
+        llm_categories = categories or list(all_fact_keys_by_category.keys())
+    else:
+        category_cn_map = {
+            "food": "饮食偏好", "preference": "偏好", "living": "生活", "family": "家庭",
+            "relationship": "社交关系", "work": "工作", "health": "健康", "hobby": "兴趣爱好",
+            "emotion": "情感", "pet": "宠物",
+        }
+        llm_categories = [category_cn_map[c] for c in (categories or list(all_fact_keys_by_category.keys())) if c in category_cn_map]
     try:
         llm_config = get_llm_config()
         persona_cfg = llm_config.get("persona_gen", {})
         llm_messages = pipi_api.generate_persona_messages(
             {**persona, **filled_fields},
-            categories=cn_categories or None,
+            categories=llm_categories or None,
             custom_messages=None,
             timeout=persona_cfg.get("timeout", 180),
             target_api=persona.get("target_api", "pipi"),

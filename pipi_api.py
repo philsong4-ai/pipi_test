@@ -980,7 +980,29 @@ def generate_persona_messages(profile: Dict, categories: List[str] = None, custo
             profile_lines.append(f"{k}: {v}")
     profile_text = "\n".join(profile_lines)
 
-    user_prompt = f"""用户画像：
+    is_oho = (target_api or "").lower() == "oho"
+    if is_oho:
+        user_prompt = f"""User persona:
+{profile_text}
+
+Categories to cover: {", ".join(categories)}
+
+Generate 18-25 messages this user would say to OHO (a spark catcher and voice note assistant attached to the back of an iPhone). Requirements:
+- Each message independent, natural, colloquial, mostly 5-25 words
+- Strictly based on persona fields, do not fabricate info not given
+- Express the same field value in different ways (different scenes, emotions, sentence patterns)
+- Cover all specified categories, at least 3 per category
+- Rotate these variation dimensions to avoid homogenization:
+  * Scene: morning commute, midday break, between meetings, walking, end-of-day wrap-up, late-night reflection
+  * Emotion: excited sharing, venting frustration, seeking advice, casual chat, exhausted
+  * Trigger: capturing a spark, post-meeting follow-up, recall from memory, content-triggered, sudden thought
+  * Voice: first-person "I", imperative "capture this", rhetorical "what if", "hey OHO" + instruction
+  * Granularity: some messages single-point, others chain 2-3 related facts
+  * Sentence pattern: declarative, exclamatory, question, trailing-off ellipsis, occasional "lol" / "huh"
+- When referencing specific field values (occupation/project name), rephrase — don't copy the whole field string
+- Return pure JSON array, e.g. ["msg1", "msg2", ...]"""
+    else:
+        user_prompt = f"""用户画像：
 {profile_text}
 
 要覆盖的信息类别：{", ".join(categories)}
