@@ -445,8 +445,17 @@ def _oho_envelope(resp) -> Dict:
 
 def _oho_headers(user_id: str, extra_headers: dict = None, content_type: str = "application/json",
                  accept: str = None, api_token: str = None) -> Dict:
-    """构造 OHO 请求头：X-Api-Token 鉴权 + X-User-Id 归属。"""
-    headers = {"X-Api-Token": api_token or OHO_DEFAULT_API_TOKEN, "X-User-Id": user_id}
+    """
+    构造 OHO 请求头。
+    - Staging：固定 X-Api-Token 鉴权（api_token 或 extra_headers["X-Api-Token"]）
+    - Prod：HMAC-SHA256 签名头 + Cookie 鉴权（extra_headers 带 Authorization + Cookie 直接透传）
+      服务端不校验签名内容，只校验 Cookie 里的 passToken，固定签名可复用。
+    """
+    headers = {"X-User-Id": user_id}
+    # 优先用 extra_headers 里的 Authorization（prod 模式），否则用 X-Api-Token（staging 模式）
+    has_authorization = bool(extra_headers and extra_headers.get("Authorization"))
+    if not has_authorization:
+        headers["X-Api-Token"] = api_token or OHO_DEFAULT_API_TOKEN
     if content_type:
         headers["Content-Type"] = content_type
     if accept:
