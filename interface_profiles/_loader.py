@@ -17,8 +17,12 @@ def load_profile(target_api: str = "pipi") -> Dict:
 
     模块级缓存（进程生命周期内只读一次磁盘）。
     未知 target_api 或文件缺失回退 pipi，打 warning 不抛异常。
+    oho_prod / oho_xxx 等 oho 系列 code 用 oho.json（同一套 OHO prompt）。
     """
     ta = (target_api or "pipi").lower()
+    # oho 系列 code (oho_prod / oho_staging 等) 都用 oho.json
+    if ta.startswith("oho_"):
+        ta = "oho"
     if ta not in _CACHE:
         path = os.path.join(_PROFILE_DIR, f"{ta}.json")
         if not os.path.exists(path):
