@@ -5442,7 +5442,7 @@ function loadScheduledTasks() {
           'failed': '<span style="color:#ff3b30">失败</span>'
         }[t.status] || t.status;
         var cfg = t.config || {};
-        var targetApiName = {'pipi':'皮皮','aivs':'AIVS','eb':'EB','oho':'OHO'}[cfg.target_api] || cfg.target_api || '-';
+        var targetApiName = {'pipi':'皮皮','aivs':'AIVS','eb':'EB','oho':'OHO','oho_prod':'OHO'}[cfg.target_api] || (cfg.target_api && cfg.target_api.indexOf('oho_') === 0 ? 'OHO' : cfg.target_api) || '-';
         var evalModeName = {'standby':'小爱评测标准','chat':'蜂巢评测标准'}[cfg.eval_mode] || cfg.eval_mode || '-';
         var aivsEnvName = {'pd':'PD','pv':'PV','production':'PD','preview':'PV'}[cfg.aivs_env] || (cfg.aivs_env ? cfg.aivs_env.toUpperCase() : '-');
         var configSummary = '-';
@@ -5784,7 +5784,7 @@ function scheduleEvaluate() {
 function showQuickScheduleModal(taskType, config) {
   var typeNames = {generate:'用例生成', execute:'用例执行', evaluate:'用例评测'};
   var targetApi = (config && config.target_api) || 'pipi';
-  var defTz = (targetApi.toLowerCase() === 'oho') ? 'America/Los_Angeles' : 'Asia/Shanghai';
+  var defTz = (targetApi.toLowerCase() === 'oho' || targetApi.toLowerCase().startsWith('oho_')) ? 'America/Los_Angeles' : 'Asia/Shanghai';
   var h = '<div style="max-width:400px">';
   h += '<p style="margin-bottom:12px;color:#666">任务类型: <b>' + typeNames[taskType] + '</b></p>';
   h += '<div class="form-group" style="margin-bottom:16px">';

@@ -187,6 +187,22 @@ def get_api_config_by_code(api_code: str):
     return None, None, {}, "openai"
 
 
+def is_oho_target(target_api: str) -> bool:
+    """判断 target_api 是否属于 OHO 业务（含 oho/oho_prod 等所有 protocol=oho 的 code）。
+    OHO 面向北美，language=en，prompt 走英文 branch。"""
+    if not target_api:
+        return False
+    ta = target_api.lower()
+    if ta == "oho" or ta == "oho_prod":
+        return True
+    # 兜底：按 protocol 判断（避免漏掉未来新增的 oho_* code）
+    try:
+        _, _, _, protocol = get_api_config_by_code(target_api)
+        return (protocol or "").lower() == "oho"
+    except Exception:
+        return False
+
+
 def _get_toy_persona_by_target(target_api: str = "pipi"):
     """根据 target_api 查询对应的玩偶人设。1 人设绑 1 api_endpoints.code。
     查不到回退 LIMIT 1（兼容老数据，应通过 UNIQUE 约束避免）。
@@ -1392,7 +1408,7 @@ def upsert_persona(pid=None):
     kv["user_id"] = uid
     # language: OHO 面向北美走英文,其他走中文(用于按 language 筛选/统计)
     kv["target_api"] = (kv.get("target_api") or "pipi").lower()
-    kv["language"] = "en" if kv["target_api"] == "oho" else "zh"
+    kv["language"] = "en" if is_oho_target(kv["target_api"]) else "zh"
     fields_with_lang = fields + ["language"]
     values = [kv[f] for f in fields_with_lang]
     cols = ", ".join(fields_with_lang)
@@ -1534,7 +1550,7 @@ def batch_create_personas():
         device_id = f"TEST_DEV_HUARONG_{timestamp}_{i+1}_{random.randint(1000,9999)}"
 
         # 创建最基本的用户画像
-        language = "en" if target_api.lower() == "oho" else "zh"
+        language = "en" if is_oho_target(target_api) else "zh"
         fields = ["id", "name", "device_id", "target_api", "user_id", "language"]
         values = [persona_id, name, device_id, target_api, _current_uid(), language]
 
@@ -3721,7 +3737,7 @@ def batch_create_growth():
 
         # 只创建最基本的用户画像（id + name + device_id）
         # 其他用户信息全部通过对话提取存入 user_facts
-        language = "en" if (target_api or "").lower() == "oho" else "zh"
+        language = "en" if is_oho_target(target_api or "") else "zh"
         fields = ["id", "name", "device_id", "target_api", "user_id", "language"]
         values = [persona_id, persona_name, device_id, target_api, _current_uid(), language]
 
@@ -3915,7 +3931,7 @@ def get_growth_result(task_id):
 
 def _generate_persona_profile(name="", target_api="pipi"):
     """调用 LLM 生成完整的用户画像，按 target_api 切换目标人群画像。"""
-    if target_api == "oho":
+    if is_oho_target(target_api):
         system_prompt = """You are a user persona generator for OHO — a Physical AI that attaches to the back of an iPhone, serving as an AI spark catcher and voice note assistant. Generate virtual test users for this product.
 
 Target audience: 25-44 years old, iPhone users, primarily in major North American metros.
@@ -3947,7 +3963,7 @@ Requirements: fields should be logically connected, like a real person. Return J
 
 要求：字段间有逻辑关联，像真实的人。直接返回JSON。"""
 
-    if target_api == "oho":
+    if is_oho_target(target_api):
         user_prompt = f"""Generate a persona for "{name or 'User'}", return JSON:
 {{"nickname":"one-line description","real_name":"name","gender":"male or female","age":"age","city":"North American city (SF/NYC/Austin/Seattle/Boston/LA/Chicago)","hometown":"home state or region","occupation":"specific (e.g. 'Senior PM at a mid-size SaaS company, owns the core workflow module' not just 'PM')","education":"degree","family_status":"family status","relationship":"relationship status","personality":"specific behaviors (e.g. 'checks Slack before getting out of bed, refuses to read long emails' not just 'detail-oriented')","income_range":"annual income (USD)","spending_style":"spending style","spending_desc":"spending habit example","devices":"devices used","usage_scenes":"usage scenes","core_goal":"core goal","short_goal":"short-term goal","long_goal":"long-term goal","pain_points":"pain points","constraints":"constraints","risk_profile":"risk profile","interests":"interest tags","language_style":"language style with specific verbal tics and catchphrases","sample_dialog":"1-2 typical dialog lines","info_sources":"info sources","decision_style":"decision style","relation_pace":"relationship pacing","scene_pref":"scene preference","top_expectations":"top 3 expectations","minefields":"trigger points","pet_type":"pet type","pet_name":"pet name","pet_age":"pet age","pet_trait":"specific pet behaviors","favorite_drink":"favorite drink (specific, e.g. 'pour-over, two cups a morning, gets a headache without it')","favorite_food":"favorite food (specific cuisine + dish)","spicy_preference":"spicy tolerance","current_hobby":"current hobby (what you're doing lately)","learning":"what you're learning (progress)","favorite_singer":"favorite artist/band","best_friend":"best friend name + relationship + how long","stress_relief":"stress relief (specific action)","work_time":"work hours","lunch_habit":"lunch habit","commute":"commute method + duration","childhood_memory":"childhood memory (with scene)","life_milestone":"recent life milestone (with time)","recent_worry":"something on your mind lately (specific)","recent_mood":"overall mood this week + reason","important_person":"most important person around + why","daily_routine":"daily routine","sleep_habit":"sleep habits (what time to bed/wake, nap?)","weekend_plan":"this weekend's plan","birthday":"birthday (month/day)","mbti":"MBTI type","family_atmosphere":"family atmosphere (parents' relationship, parenting style)","colleague_relationship":"relationship with colleagues","nighttime_routine":"bedtime routine","stress_trigger":"last specific emotional trigger","comfort_seeker":"who/what you turn to when upset"}}"""
     else:
@@ -4013,7 +4029,7 @@ def _generate_persona_profile_fallback(target_api="pipi"):
     def pick(arr):
         return arr[random.randint(0, len(arr) - 1)]
 
-    if target_api == "oho":
+    if is_oho_target(target_api):
         return {
             "age": pick(["27", "30", "32", "34", "36", "38", "42"]),
             "gender": pick(["Male", "Female"]),
@@ -4474,7 +4490,7 @@ def _generate_messages_for_missing_fields(persona_id, categories=None, template_
     # 6. 调 LLM 生成额外自然对话消息（用 persona + 填好的字段）
     # 玩偶业务：英文类别名映射为中文类别名（LLM 需要中文）
     # OHO 业务：保持英文类别名（LLM 走英文 prompt）
-    is_oho = (persona.get("target_api") or "").lower() == "oho"
+    is_oho = is_oho_target(persona.get("target_api") or "")
     if is_oho:
         llm_categories = categories or list(all_fact_keys_by_category.keys())
     else:
@@ -4846,7 +4862,7 @@ def _create_one_persona_async(persona_id, device_id, name, cfg, user_id=None):
         profile.get("mbti", ""),
         profile.get("family_atmosphere", ""),
         profile.get("colleague_relationship", ""),
-        "en" if (target_api or "").lower() == "oho" else "zh",
+        "en" if is_oho_target(target_api or "") else "zh",
     ]
 
     if USE_MYSQL:
@@ -8928,7 +8944,7 @@ def _save_test_case(conn, case_data, persona_id=None, device_id=None, dimension_
         quality_issues = None
 
     # language: OHO 面向北美用户走英文,其他走中文
-    language = "en" if (target_api or "").lower() == "oho" else "zh"
+    language = "en" if is_oho_target(target_api or "") else "zh"
 
     cursor = execute_query(conn, """
         INSERT INTO test_cases (case_id, persona_id, device_id, dimension_code, test_point, title, priority,

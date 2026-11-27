@@ -989,7 +989,7 @@ def generate_persona_messages(profile: Dict, categories: List[str] = None, custo
             profile_lines.append(f"{k}: {v}")
     profile_text = "\n".join(profile_lines)
 
-    is_oho = (target_api or "").lower() == "oho"
+    is_oho = (target_api or "").lower() in ("oho", "oho_prod")
     if is_oho:
         user_prompt = f"""User persona:
 {profile_text}
